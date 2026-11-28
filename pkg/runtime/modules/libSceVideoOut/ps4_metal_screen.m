@@ -1706,6 +1706,10 @@ void ps4_metal_screen_pump_events(void) {
 }
 
 static void metal_screen_pump_events_main(void) {
+    // When Kyty owns the window (NPS5_GPU=kyty), SDL pumps NSApp events on the main queue.
+    // Do not dequeue events here or intercept Cmd+Q with _exit(), which skips Kyty's graceful shutdown.
+    extern bool nps5_kyty_active(void) __attribute__((weak_import));
+    if (!g_inited && nps5_kyty_active && nps5_kyty_active()) return;
     @autoreleasepool {
         NSEvent *event;
         while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny
