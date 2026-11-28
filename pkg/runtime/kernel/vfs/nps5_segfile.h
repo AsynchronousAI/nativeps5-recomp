@@ -10,6 +10,11 @@
 // Automatic: a path whose plain file is missing but whose <path>.nps5seg/manifest.json validates is served as the
 // segmented file, no setting needed; a plain file always wins. NPS5_VFS_SEGFILES=0 forces it off. NPS5_VFS_SEGFILES_FDS=<n> caps the segment fds kept open across all
 // segmented files (least recently used unpinned ones are closed first; default 64).
+// A second kind of backing: <name>.nps5seg/manifest.json with "format": "nps5pkgref/1", "total_size" and "pkg_path" (no
+// segment files) presents a file inside a PS5 debug package, served by the separate program nps5-pkgfsd over a pipe
+// (nps5_pkgref.h). Accepted only when NPS5_PKG and NPS5_PKGFSD are both set; otherwise it is treated like an invalid
+// manifest. nps5_segfile_count is 0 for such a file; a custom reader passed to nps5_segfile_pread is not used for it
+// (bytes are copied from a private buffer in user space). Log: "[vfs] pkgref <path>: <n> bytes via nps5-pkgfsd".
 // Log: "[vfs] segfile <path>: N segments" once per file when it is first used.
 #ifndef NPS5_SEGFILE_H
 #define NPS5_SEGFILE_H

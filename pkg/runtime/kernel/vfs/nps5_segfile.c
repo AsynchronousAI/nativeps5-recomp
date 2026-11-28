@@ -4,6 +4,8 @@
 // never across the pread itself, so concurrent readers of different (or the same) segments do not serialize.
 #include "nps5_segfile.h"
 
+#include "nps5_pkgref.h"
+
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -34,6 +36,7 @@ struct nps5_segfile {
     dev_t dev; // identity of the segment directory: one handle whatever case the guest spells the path in
     ino_t ino;
     nps5_segfile *next;
+    int pkg_id; // >= 0: package-backed ("nps5pkgref/1", served by nps5-pkgfsd, no segment files); else -1
 };
 
 typedef struct SegDir { // one scanned host directory: its *.nps5seg entries (none = negative cache)
@@ -123,6 +126,129 @@ static int json_u64(const char *txt, const char *key, uint64_t *out) {
     return 1;
 }
 
+// "key": "<string>" (JSON escapes decoded to UTF-8) into out. 1 ok.
+static int json_str(const char *txt, const char *key, char *out, size_t cap) {
+    char pat[64];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = strstr(txt, pat);
+    if (!p) return 0;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
+        p++;
+    if (*p++ != ':') return 0;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
+        p++;
+    if (*p++ != '"') return 0;
+    size_t n = 0;
+    while (*p && *p != '"') {
+        unsigned cp = (unsigned char)*p++;
+        if (cp == '\\') {
+            const char c = *p++;
+            switch (c) {
+                case '"':
+                case '\\':
+                case '/': cp = (unsigned char)c; break;
+                case 'b': cp = 8; break;
+                case 'f': cp = 12; break;
+                case 'n': cp = 10; break;
+                case 'r': cp = 13; break;
+                case 't': cp = 9; break;
+                case 'u': {
+                    unsigned v = 0;
+                    for (int i = 0; i < 4; i++) {
+                        if (!isxdigit((unsigned char)p[i])) return 0;
+                        v = v * 16 + (unsigned)(isdigit((unsigned char)p[i]) ? p[i] - '0' : (tolower(p[i]) - 'a' + 10));
+                    }
+                    p += 4;
+                    if (v >= 0xD800 && v < 0xDC00 && p[0] == '\\' && p[1] == 'u') { // surrogate pair
+                        unsigned lo = 0;
+                        for (int i = 0; i < 4; i++) {
+                            if (!isxdigit((unsigned char)p[2 + i])) return 0;
+                            lo =
+                                lo * 16 + (unsigned)(isdigit((unsigned char)p[2 + i]) ? p[2 + i] - '0'
+                                                                                      : (tolower(p[2 + i]) - 'a' + 10));
+                        }
+                        if (lo >= 0xDC00 && lo < 0xE000) {
+                            v = 0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00);
+                            p += 6;
+                        }
+                    }
+                    cp = v;
+                    break;
+                }
+                default: return 0;
+            }
+        }
+        if (cp == 0) return 0;
+        char u[4];
+        int k;
+        if (cp < 0x80) {
+            u[0] = (char)cp;
+            k = 1;
+        } else if (cp < 0x800) {
+            u[0] = (char)(0xC0 | (cp >> 6));
+            u[1] = (char)(0x80 | (cp & 63));
+            k = 2;
+        } else if (cp < 0x10000) {
+            u[0] = (char)(0xE0 | (cp >> 12));
+            u[1] = (char)(0x80 | ((cp >> 6) & 63));
+            u[2] = (char)(0x80 | (cp & 63));
+            k = 3;
+        } else {
+            u[0] = (char)(0xF0 | (cp >> 18));
+            u[1] = (char)(0x80 | ((cp >> 12) & 63));
+            u[2] = (char)(0x80 | ((cp >> 6) & 63));
+            u[3] = (char)(0x80 | (cp & 63));
+            k = 4;
+        }
+        if (n + (size_t)k + 1 > cap) return 0;
+        memcpy(out + n, u, (size_t)k);
+        n += (size_t)k;
+    }
+    if (*p != '"') return 0;
+    out[n] = 0;
+    return n > 0;
+}
+
+static nps5_segfile *load_pkgref_locked(const char *txt, const char *segdir, const char *shown) {
+    uint64_t size = 0;
+    char inner[2048];
+    if (!nps5_pkgref_enabled()) {
+        fprintf(stderr, "[vfs] segfile %s: nps5pkgref/1 manifest but NPS5_PKG / NPS5_PKGFSD are not set: not used\n",
+                shown);
+        return NULL;
+    }
+    if (!json_u64(txt, "total_size", &size) || !json_str(txt, "pkg_path", inner, sizeof inner)) {
+        fprintf(stderr, "[vfs] segfile %s: manifest.json is not a valid nps5pkgref/1 manifest: not used\n", shown);
+        return NULL;
+    }
+    const int id = nps5_pkgref_open(inner, size);
+    if (id < 0) {
+        fprintf(stderr, "[vfs] pkgref %s: not available from the package: not used\n", shown);
+        return NULL;
+    }
+    nps5_segfile *f = (nps5_segfile *)calloc(1, sizeof *f);
+    if (!f) return NULL;
+    f->segdir = strdup(segdir);
+    f->size = size;
+    f->pkg_id = id;
+    f->seg_size = 1;
+    f->fd = (int *)malloc(sizeof(int)); // unused, keeps the per-segment arrays valid
+    f->pin = (uint32_t *)calloc(1, sizeof(uint32_t));
+    f->used = (uint64_t *)calloc(1, sizeof(uint64_t));
+    if (!f->segdir || !f->fd || !f->pin || !f->used) {
+        free(f->segdir);
+        free(f->fd);
+        free(f->pin);
+        free(f->used);
+        free(f);
+        return NULL;
+    }
+    f->fd[0] = -1;
+    fprintf(stderr, "[vfs] pkgref %s: %llu bytes via nps5-pkgfsd\n", shown, (unsigned long long)size);
+    return f;
+}
+
 static nps5_segfile *load_locked(const char *segdir, const char *shown) {
     char path[PATH_MAX];
     snprintf(path, sizeof path, "%s/manifest.json", segdir);
@@ -142,6 +268,11 @@ static nps5_segfile *load_locked(const char *segdir, const char *shown) {
         return NULL;
     }
     txt[got] = 0;
+    if (strstr(txt, "\"nps5pkgref/1\"")) {
+        nps5_segfile *pf = load_pkgref_locked(txt, segdir, shown);
+        free(txt);
+        return pf;
+    }
     uint64_t size = 0, seg = 0, cnt = 0;
     const int ok = strstr(txt, "\"nps5seg/1\"") && json_u64(txt, "total_size", &size) &&
                    json_u64(txt, "seg_size", &seg) && json_u64(txt, "seg_count", &cnt);
@@ -164,6 +295,7 @@ static nps5_segfile *load_locked(const char *segdir, const char *shown) {
     f->segdir = strdup(segdir);
     f->size = size;
     f->seg_size = seg;
+    f->pkg_id = -1;
     f->nseg = (uint32_t)cnt;
     const size_t k = cnt ? (size_t)cnt : 1;
     f->fd = (int *)malloc(k * sizeof(int));
@@ -306,6 +438,16 @@ static ssize_t piece(nps5_segfile *f, void *buf, size_t n, uint64_t off, nps5_se
         return -1;
     }
     if (off >= f->size || n == 0) return 0;
+    if (f->pkg_id >=
+        0) { // package-backed: one round trip to the helper (never a guest pointer to read(2); <rd> unused)
+        const ssize_t r = nps5_pkgref_read(f->pkg_id, buf, n, off);
+        if (r == 0) { // the helper's file is shorter than the manifest says
+            fprintf(stderr, "[vfs] pkgref %s: ends early at 0x%llx\n", f->segdir, (unsigned long long)off);
+            errno = EIO;
+            return -1;
+        }
+        return r;
+    }
     const uint32_t i = (uint32_t)(off / f->seg_size);
     const uint64_t in = off - (uint64_t)i * f->seg_size;
     const uint64_t seg_len = (i + 1 < f->nseg) ? f->seg_size : f->size - f->seg_size * (uint64_t)(f->nseg - 1);
@@ -378,6 +520,18 @@ int nps5_segfile_dirent(int dirfd, const char *name, unsigned char dtype, char *
     char m[NAME_MAX + 16];
     snprintf(m, sizeof m, "%s/manifest.json", name);
     if (faccessat(dirfd, m, F_OK, 0) != 0) return 0;
+    if (!nps5_pkgref_enabled()) { // a package stub is not a file when the package is not set up
+        const int mfd = openat(dirfd, m, O_RDONLY | O_CLOEXEC);
+        if (mfd >= 0) {
+            char head[4096];
+            const ssize_t got = pread(mfd, head, sizeof head - 1, 0);
+            close(mfd);
+            if (got > 0) {
+                head[got] = 0;
+                if (strstr(head, "\"nps5pkgref/1\"")) return 0;
+            }
+        }
+    }
     memcpy(out, name, bl);
     out[bl] = 0;
     struct stat st;
@@ -414,4 +568,5 @@ void nps5_segfile_reset(void) {
     g_dirs = NULL;
     g_open_fds = 0;
     pthread_mutex_unlock(&g_mu);
+    nps5_pkgref_shutdown();
 }

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Package-backed file reads for the segfile layer (nps5_segfile.h, manifest format "nps5pkgref/1"). The bytes come
+// from the separate program nps5-pkgfsd (its own repository, GPL-3.0; it is not part of this repository and nothing of
+// it is linked or copied here). We only talk to it over a pipe pair: protocol v1, one request line, one reply line,
+// then for `read` exactly <n> raw bytes.
+//
+// Setting (all environment, nothing happens unless both of the first two are set):
+//   NPS5_PKG=<package file>          the debug package to serve
+//   NPS5_PKGFSD=<helper binary>      started lazily as `<helper> serve <pkg> [--cache-dir D] [--cache-mib N]`
+//   NPS5_PKGFSD_PROCS=<n>            helper processes for concurrent readers (default 2, max 8)
+//   NPS5_PKG_CACHE_DIR, NPS5_PKG_CACHE_MIB   passed on as --cache-dir / --cache-mib
+// A helper that dies makes that one read fail with EIO and is restarted once (a second death is final).
+#ifndef NPS5_PKGREF_H
+#define NPS5_PKGREF_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// 1 when NPS5_PKG and NPS5_PKGFSD are both set and non-empty.
+int nps5_pkgref_enabled(void);
+
+// Opens <pkg_path> (the path inside the package, as the helper's `list` prints it) and checks that its size is
+// <want_size>. Returns the file id (>= 0), or -1 (logged once) when the helper cannot be started, does not know the
+// file or reports another size.
+int nps5_pkgref_open(const char *pkg_path, uint64_t want_size);
+
+// One round trip: up to min(n, helper max_read) bytes at <off> of file <id> into <buf> (a private copy is made in
+// user space; <buf> may be guest memory under write watch). Bytes read, 0 at/after the end, -1 with errno (EIO).
+ssize_t nps5_pkgref_read(int id, void *buf, size_t n, uint64_t off);
+
+// Ends the helpers (closes the pipes, reaps them) and forgets all state (also run at exit).
+void nps5_pkgref_shutdown(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
