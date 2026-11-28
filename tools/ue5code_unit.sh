@@ -8,7 +8,7 @@ R=pkg/runtime
 OUT="${TMPDIR:-/tmp}/ue5code_unit.$$"
 INC=$(find $R -type d | sed 's/^/-I/' | tr '\n' ' ')
 FL="${UE5_SAN:-} -O1 -g -Wno-everything -DRECOMP_ARM64_ASM=1 $INC"
-SRC="tests/ue5code/ue5code_unit.c $R/core/nps5_ue5core.c $R/core/nps5_ue5vfs.c $R/core/nps5_ue5code.c $R/kernel/vfs/nps5_segfile.c $R/kernel/vfs/ps4_vfs.c $R/kernel/vfs/ps4_pak.c $R/kernel/syscalls/ps4_syscalls.c $R/kernel/aio/ps4_aio.c $R/modules/libSceAmpr/nps5_ampr.c $R/kernel/equeue/ps4_equeue.c $R/core/ps4_sfo.c"
+SRC="tests/ue5code/ue5code_unit.c $R/core/nps5_ue5core.c $R/core/nps5_ue5vfs.c $R/core/nps5_ue5code.c $R/kernel/vfs/nps5_segfile.c $R/kernel/vfs/nps5_pkgref.c $R/kernel/vfs/ps4_vfs.c $R/kernel/vfs/ps4_pak.c $R/kernel/syscalls/ps4_syscalls.c $R/kernel/aio/ps4_aio.c $R/modules/libSceAmpr/nps5_ampr.c $R/kernel/equeue/ps4_equeue.c $R/core/ps4_sfo.c"
 clang $FL $SRC -o "$OUT" 2> "$OUT.err"; rc=$?
 if [ $rc -ne 0 ]; then
   grep '^  "_' "$OUT.err" | sort -u | sed -E 's/^  "_([^"]+)".*/\1/' | awk '/^g_/{print "long long " $1 "[64];"; next} {print "long long " $1 "(void){return 0;}"}' > "$OUT.stubs.c"

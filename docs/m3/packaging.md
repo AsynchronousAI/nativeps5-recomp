@@ -150,3 +150,23 @@ A title whose data is too big to copy (e.g. a 179 GB dump on an external disk) k
 - Translator: `ps4-recomp --data-dir <DATA> [-e <local-eboot.bin> | positional eboot.bin] -o <local out>` (`--data-dir` and `--dump-dir` are aliases of `--app-dir`; without an eboot argument `<DATA>/eboot.bin` is used when it is non-empty). `NPS5_APP0_DIR=<DATA>` is the env equivalent. Companion .prx files are discovered by walking `<DATA>`; nothing is ever written there.
 - Runtime: `NPS5_APP0_DIR=<DATA>` (wins over `PS4_APP_DIR`) is the read-only `/app0`; writes under it already fail with EROFS. Converted outputs, caches, userdata stay local.
 - `tools/dump_manifest.py create|verify <DATA> <manifest>` checks that the dump is untouched; `cmd/hlescan` lists the imports of a binary that no host shim satisfies.
+
+## Files read straight from a package (NPS5_PKG / NPS5_PKGFSD)
+
+Besides `<file>.nps5seg/` segment folders (`NPS5_VFS_SEGFILES`, on by default, `=0` turns the whole layer off), a stub folder
+`<file>.nps5seg/manifest.json` with `"format": "nps5pkgref/1"`, `"total_size"` and `"pkg_path"` (no segment files) presents a file that lives
+inside a PS5 debug package as `<file>`, read on demand through the helper program `nps5-pkgfsd`. The helper is a separate GPL-3.0 program in
+its own repository and is **not part of this repository**; the runtime only talks to it over a pipe (protocol v1, never linked or copied).
+`tools/pkgref_stubs.py <helper> <pkg> <app0 dir>` writes the stubs (and can extract small files: `--extract-small`, `--extract-cap`).
+
+| Setting | Meaning |
+|---|---|
+| `NPS5_PKG=<package>` | the package the helper serves; with `NPS5_PKGFSD` it switches the stub kind on. Without both, such a manifest is treated like an invalid one (one log line, the file is absent) and a title without stubs never reaches this code |
+| `NPS5_PKGFSD=<helper binary>` | started lazily on the first read as `<helper> serve <pkg> [--cache-dir D] [--cache-mib N]`; it ends with the game |
+| `NPS5_PKGFSD_PROCS=<n>` | helper processes for concurrent readers (default 2, max 8) |
+| `NPS5_PKG_CACHE_DIR=<dir>` | passed as `--cache-dir` (the block index cache; it holds the package's file paths, keep it private) |
+| `NPS5_PKG_CACHE_MIB=<n>` | passed as `--cache-mib` (block cache size) |
+
+A real file always wins over a stub. A read whose helper died is `EIO` once and the helper is restarted once (a second death is final);
+an `err` reply is `EIO` with the reply logged (first 20 only). Test: `tools/pkgref_unit.sh` (fake helper always; with
+`NPS5_PKGFSD_TEST_BIN=<helper binary>` also the real one on a synthetic package from `make-fixture`).

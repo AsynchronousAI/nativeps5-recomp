@@ -15,4 +15,5 @@ bash tools/avsync_unit.sh
 bash tools/avloop_unit.sh
 bash tools/kio_bounce_unit.sh
 bash tools/segfile_unit.sh
+bash tools/pkgref_unit.sh
 GOFLAGS=-mod=vendor go test ./pkg/pack/ -count=1
