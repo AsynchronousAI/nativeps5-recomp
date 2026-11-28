@@ -210,23 +210,28 @@ static int json_str(const char *txt, const char *key, char *out, size_t cap) {
     return n > 0;
 }
 
-static nps5_segfile *load_pkgref_locked(const char *txt, const char *segdir, const char *shown) {
-    uint64_t size = 0;
+// A package stub waiting for its check with the helper (done by nps5_segfile_lookup without g_mu: the helper may be
+// busy with another reader's read, or starting, and g_mu is the lock of every segmented-file read and lookup).
+typedef struct {
+    int want; // 1 = a valid nps5pkgref/1 manifest: inner/size filled
+    uint64_t size;
     char inner[2048];
+} PkgPending;
+
+static void parse_pkgref(const char *txt, const char *shown, PkgPending *pp) {
     if (!nps5_pkgref_enabled()) {
         fprintf(stderr, "[vfs] segfile %s: nps5pkgref/1 manifest but NPS5_PKG / NPS5_PKGFSD are not set: not used\n",
                 shown);
-        return NULL;
+        return;
     }
-    if (!json_u64(txt, "total_size", &size) || !json_str(txt, "pkg_path", inner, sizeof inner)) {
+    if (!json_u64(txt, "total_size", &pp->size) || !json_str(txt, "pkg_path", pp->inner, sizeof pp->inner)) {
         fprintf(stderr, "[vfs] segfile %s: manifest.json is not a valid nps5pkgref/1 manifest: not used\n", shown);
-        return NULL;
+        return;
     }
-    const int id = nps5_pkgref_open(inner, size);
-    if (id < 0) {
-        fprintf(stderr, "[vfs] pkgref %s: not available from the package: not used\n", shown);
-        return NULL;
-    }
+    pp->want = 1;
+}
+
+static nps5_segfile *make_pkgref(const char *segdir, const char *shown, uint64_t size, int id) {
     nps5_segfile *f = (nps5_segfile *)calloc(1, sizeof *f);
     if (!f) return NULL;
     f->segdir = strdup(segdir);
@@ -249,7 +254,7 @@ static nps5_segfile *load_pkgref_locked(const char *txt, const char *segdir, con
     return f;
 }
 
-static nps5_segfile *load_locked(const char *segdir, const char *shown) {
+static nps5_segfile *load_locked(const char *segdir, const char *shown, PkgPending *pp) {
     char path[PATH_MAX];
     snprintf(path, sizeof path, "%s/manifest.json", segdir);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -269,9 +274,9 @@ static nps5_segfile *load_locked(const char *segdir, const char *shown) {
     }
     txt[got] = 0;
     if (strstr(txt, "\"nps5pkgref/1\"")) {
-        nps5_segfile *pf = load_pkgref_locked(txt, segdir, shown);
+        parse_pkgref(txt, shown, pp);
         free(txt);
-        return pf;
+        return NULL;
     }
     uint64_t size = 0, seg = 0, cnt = 0;
     const int ok = strstr(txt, "\"nps5seg/1\"") && json_u64(txt, "total_size", &size) &&
@@ -356,7 +361,35 @@ nps5_segfile *nps5_segfile_lookup(const char *host) {
             for (int i = 0; !res && i < g_nbad; i++)
                 if (!strcmp(g_bad[i], segdir)) bad = 1;
             if (!res && !bad) {
-                if ((res = load_locked(segdir, host)) != NULL) {
+                PkgPending *pp = (PkgPending *)calloc(1, sizeof *pp);
+                if (!pp) {
+                    pthread_mutex_unlock(&g_mu);
+                    return NULL;
+                }
+                res = load_locked(segdir, host, pp);
+                if (!res && pp->want) { // package stub: ask the helper without g_mu
+                    pthread_mutex_unlock(&g_mu);
+                    const int id = nps5_pkgref_open(pp->inner, pp->size);
+                    pthread_mutex_lock(&g_mu);
+                    for (nps5_segfile *f = g_files; f; f = f->next) // another thread loaded it meanwhile
+                        if (f->dev == ds.st_dev && f->ino == ds.st_ino) {
+                            res = f;
+                            break;
+                        }
+                    for (int i = 0; !res && i < g_nbad; i++)
+                        if (!strcmp(g_bad[i], segdir)) bad = 1;
+                    if (res || bad) {
+                        free(pp);
+                        pthread_mutex_unlock(&g_mu);
+                        return res;
+                    }
+                    if (id < 0)
+                        fprintf(stderr, "[vfs] pkgref %s: not available from the package: not used\n", host);
+                    else
+                        res = make_pkgref(segdir, host, pp->size, id);
+                }
+                free(pp);
+                if (res != NULL) {
                     res->dev = ds.st_dev;
                     res->ino = ds.st_ino;
                     res->next = g_files;
@@ -520,7 +553,10 @@ int nps5_segfile_dirent(int dirfd, const char *name, unsigned char dtype, char *
     char m[NAME_MAX + 16];
     snprintf(m, sizeof m, "%s/manifest.json", name);
     if (faccessat(dirfd, m, F_OK, 0) != 0) return 0;
-    if (!nps5_pkgref_enabled()) { // a package stub is not a file when the package is not set up
+    char s0[NAME_MAX + 16];
+    snprintf(s0, sizeof s0, "%s/0000", name);
+    if (!nps5_pkgref_enabled() && faccessat(dirfd, s0, F_OK, 0) != 0) { // a package stub (no segment files) is not a
+        // file when the package is not set up; a segment folder with segments never pays for reading its manifest here
         const int mfd = openat(dirfd, m, O_RDONLY | O_CLOEXEC);
         if (mfd >= 0) {
             char head[4096];

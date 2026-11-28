@@ -1586,7 +1586,7 @@ static void vfs_hole_check(int fd, long long off, long long n) {
 }
 void ps4_vfs_readlog_note(int fd, long long off, long long n) {
   if (n <= 0) return;
-  if (g_hole_check && fd >= 0) vfs_hole_check(fd, off, n);
+  if (g_hole_check && fd >= 0 && !ps4_vfs_is_virtual_fd(fd)) vfs_hole_check(fd, off, n); // a virtual fd has no host file
   atomic_fetch_add_explicit(&nps5_vfs_bytes_read, (unsigned long long)n, memory_order_relaxed);
   const int ph = atomic_load_explicit(&nps5_vfs_phase, memory_order_relaxed);
   if (ph >= 0 && ph < LP_MAX) atomic_fetch_add_explicit(&g_lp_bytes[ph], (unsigned long long)n, memory_order_relaxed);
@@ -2306,26 +2306,48 @@ void *ps4_vfs_mmap(void *addr, size_t len, int prot, int flags, int fd,
       errno = EBADF;
       return MAP_FAILED;
     }
-    VirtualPakFile *vf = &g_vfiles[slot];
+    // A segmented or package-backed file is copied in from a snapshot without the lock (its handle lives for the whole
+    // run; a package read is a helper round trip per 4 MiB: holding the lock would stall every virtual-file call for
+    // the whole copy). A pak entry is copied under the lock as before.
+    const VirtualPakFile snap = g_vfiles[slot];
+    const VirtualPakFile *vf = snap.seg ? &snap : &g_vfiles[slot];
+    if (snap.seg) pthread_mutex_unlock(&g_vfile_mutex);
     void *mem =
         mmap(addr, len, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     if (mem == MAP_FAILED) {
-      pthread_mutex_unlock(&g_vfile_mutex);
+      if (!snap.seg) pthread_mutex_unlock(&g_vfile_mutex);
       return MAP_FAILED;
     }
+    size_t short_by = 0;
+    int err = 0;
     if (offset >= 0 && (uint64_t)offset < vf->file_size) {
       size_t to_read = len;
       if ((uint64_t)offset + to_read > vf->file_size) {
         to_read = (size_t)(vf->file_size - (uint64_t)offset);
       }
-      for (size_t got = 0; got < to_read;) { // a segmented file comes back one segment piece at a time
+      size_t got = 0;
+      while (got < to_read) { // a segmented file comes back one segment piece at a time
           const ssize_t r = vfile_pread(vf, (char *)mem + got, to_read - got, (uint64_t)offset + got);
           if (r < 0 && errno == EINTR) continue;
-          if (r <= 0) break;
+          if (r <= 0) {
+              err = r < 0 ? errno : EIO;
+              break;
+          }
           got += (size_t)r;
       }
+      short_by = to_read - got;
     }
-    pthread_mutex_unlock(&g_vfile_mutex);
+    if (!snap.seg) pthread_mutex_unlock(&g_vfile_mutex);
+    if (snap.seg && short_by) { // never hand out a mapping with silent zeros where the file has data
+      munmap(mem, len);
+      fprintf(stderr, "[vfs] mmap of vfd %d: copy-in failed 0x%zx bytes before the end (errno %d)\n", fd, short_by, err);
+      errno = EIO;
+      return MAP_FAILED;
+    }
+    if (g_rl_on && snap.seg && offset >= 0 && (uint64_t)offset < vf->file_size) {
+      const uint64_t m = vf->file_size - (uint64_t)offset < len ? vf->file_size - (uint64_t)offset : len;
+      ps4_vfs_readlog_note(fd, (long long)offset, (long long)m); // the copy-in is a read: range log
+    }
     mprotect(mem, len, prot);
     return mem;
   }
