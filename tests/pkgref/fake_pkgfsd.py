@@ -6,7 +6,11 @@
 # Environment: FAKE_FILES="path:size:seed,..." (the files; a path may hold spaces and UTF-8), FAKE_MAX_READ (default
 # 65536), FAKE_PIDFILE (one line "<pid>" appended per start), FAKE_ARGLOG (argv appended), FAKE_LIE=<prefix> (open
 # reports size+1 for paths with that prefix), FAKE_ERR=<prefix> (reads of such files answer "err io ..."),
-# FAKE_ENDLESS=<prefix> (reads of such files answer ok with more bytes than asked).
+# FAKE_ENDLESS=<prefix> (reads of such files answer ok with more bytes than asked), FAKE_HANG=<prefix> (reads of such files
+# never answer), FAKE_DIE=<prefix> (reads of such files answer "ok <n>", half the bytes, then the process exits),
+# FAKE_ERR_AFTER=<off> (reads at or after that offset answer "err io"), FAKE_SHUFFLE=1 (file ids differ in every
+# process: a client must learn them with open), FAKE_FDCHECK=<fd>:<log> (appends "open"/"closed" for that inherited fd),
+# FAKE_MASKLOG=<log> (appends the blocked signal numbers at start).
 # pattern(seed, off) = ((off * 2654435761) >> 13 ^ seed ^ (off >> 9)) & 255
 import os
 import sys
@@ -32,6 +36,23 @@ def main():
     lie = os.environ.get("FAKE_LIE")
     err = os.environ.get("FAKE_ERR")
     endless = os.environ.get("FAKE_ENDLESS")
+    hang = os.environ.get("FAKE_HANG")
+    die = os.environ.get("FAKE_DIE")
+    err_after = int(os.environ.get("FAKE_ERR_AFTER", "-1"))
+    base = (os.getpid() % 97 + 1) * 1000 if os.environ.get("FAKE_SHUFFLE") == "1" else 0
+    if os.environ.get("FAKE_FDCHECK"):
+        fd, log = os.environ["FAKE_FDCHECK"].split(":", 1)
+        try:
+            os.fstat(int(fd))
+            st = "open"
+        except OSError:
+            st = "closed"
+        with open(log, "a") as f:
+            f.write(st + "\n")
+    if os.environ.get("FAKE_MASKLOG"):
+        import signal
+        with open(os.environ["FAKE_MASKLOG"], "a") as f:
+            f.write(" ".join(str(int(x)) for x in sorted(signal.pthread_sigmask(signal.SIG_BLOCK, []))) + "\n")
     inp, out = sys.stdin.buffer, sys.stdout.buffer
 
     def say(s):
@@ -49,11 +70,11 @@ def main():
         elif cmd == "list":
             say("ok %d" % len(files))
             for i, (p, s, _) in enumerate(files):
-                say("%d %d %s" % (i, s, p))
+                say("%d %d %s" % (i + base, s, p))
         elif cmd == "open":
             for i, (p, s, _) in enumerate(files):
                 if p == rest:
-                    say("ok %d %d" % (i, s + (1 if lie and p.startswith(lie) else 0)))
+                    say("ok %d %d" % (i + base, s + (1 if lie and p.startswith(lie) else 0)))
                     break
             else:
                 say("err not_found no such file")
@@ -62,7 +83,9 @@ def main():
         elif cmd == "read":
             try:
                 i, off, ln = (int(x) for x in rest.split())
-                p, s, sd = files[i]
+                if i < base:
+                    raise IndexError
+                p, s, sd = files[i - base]
             except (ValueError, IndexError):
                 say("err bad_request read <id> <off> <len>")
                 continue
@@ -70,6 +93,17 @@ def main():
                 say("err bad_request len too big")
             elif err and p.startswith(err):
                 say("err io simulated failure")
+            elif err_after >= 0 and off >= err_after:
+                say("err io simulated failure at offset")
+            elif hang and p.startswith(hang):
+                import time
+                time.sleep(3600)
+            elif die and p.startswith(die):
+                n = max(0, min(ln, s - off))
+                say("ok %d" % n)
+                out.write(pattern(sd, off, off + n // 2))
+                out.flush()
+                os._exit(9)
             else:
                 n = max(0, min(ln, s - off))
                 data = pattern(sd, off, off + n)

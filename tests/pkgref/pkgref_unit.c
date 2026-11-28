@@ -20,6 +20,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "recomp_context.h"
@@ -426,16 +428,17 @@ static void test_failures(void) {
     ps4_vfs_close(fd);
     printf("pkgref: err reply / size mismatch / unknown file / oversized count ok\n");
 
-    // helper killed mid-run: one EIO, then one restart; killed again: permanent EIO
+    // helper killed while idle: the request never reached it, so it is repeated once on the restarted helper (which
+    // learns the file id again with `open`: FAKE_SHUFFLE gives every process other ids); killed again: permanent EIO
     unlink(g_pidfile);
+    set_env("FAKE_SHUFFLE", "1");
     use_helper(1, 1);
     fd = open_ro("/app0/Paks/big.bin");
     CHECK(fd >= 0 && ps4_vfs_pread(fd, b, 100, 5) == 100 && same("big.bin", b, 5, 100));
     CHECK(count_pids() == 1);
     kill(last_pid(), SIGKILL);
     usleep(150000);
-    CHECK(ps4_vfs_pread(fd, b, 100, 5) == -1 && errno == EIO);
-    CHECK(ps4_vfs_pread(fd, b, 100, 5) == 100 && same("big.bin", b, 5, 100)); // the restart
+    CHECK(ps4_vfs_pread(fd, b, 100, 5) == 100 && same("big.bin", b, 5, 100)); // transparent restart, ids re-learned
     CHECK(count_pids() == 2);
     kill(last_pid(), SIGKILL);
     usleep(150000);
@@ -443,7 +446,8 @@ static void test_failures(void) {
     CHECK(ps4_vfs_pread(fd, b, 100, 5) == -1 && errno == EIO); // no second restart
     CHECK(count_pids() == 2);
     ps4_vfs_close(fd);
-    printf("pkgref: helper killed -> EIO, one restart, then permanent EIO ok\n");
+    set_env("FAKE_SHUFFLE", NULL);
+    printf("pkgref: helper killed -> repeated on one restart (ids re-opened), then permanent EIO ok\n");
 
     // with a pool of 2, one dead helper does not stop the other one
     unlink(g_pidfile);
@@ -459,6 +463,249 @@ static void test_failures(void) {
     ps4_vfs_close(fd);
     // the helper process gets the package, cache arguments
     CHECK(access(g_arglog, F_OK) == 0);
+}
+
+// A hung helper: the read is EIO after NPS5_PKGFSD_TIMEOUT_SEC, the helper is killed and restarted for the next read.
+// A helper that dies in the middle of a reply: EIO for that read (not repeated: the request may be what kills it).
+static void test_hang_and_die(void) {
+    uint8_t b[4096];
+    unlink(g_pidfile);
+    set_env("NPS5_PKGFSD_TIMEOUT_SEC", "1");
+    use_helper(1, 1);
+    int fd = open_ro("/app0/Paks/hang.bin");
+    CHECK(fd >= 0);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    errno = 0;
+    CHECK(ps4_vfs_pread(fd, b, 100, 0) == -1 && errno == EIO);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    const double dt = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
+    CHECK(dt > 0.8 && dt < 5.0);
+    const pid_t hung = last_pid();
+    CHECK(hung > 0 && kill(hung, 0) == -1 && errno == ESRCH); // killed and reaped
+    ps4_vfs_close(fd);
+    fd = open_ro("/app0/Paks/small.bin"); // the restarted helper serves the other files
+    CHECK(fd >= 0 && ps4_vfs_pread(fd, b, 100, 0) == (ssize_t)SMALL && same("small.bin", b, 0, SMALL));
+    CHECK(count_pids() == 2);
+    ps4_vfs_close(fd);
+    set_env("NPS5_PKGFSD_TIMEOUT_SEC", NULL);
+
+    unlink(g_pidfile);
+    use_helper(1, 1);
+    fd = open_ro("/app0/Paks/die.bin");
+    CHECK(fd >= 0);
+    CHECK(ps4_vfs_pread(fd, b, 1000, 0) == -1 && errno == EIO);
+    CHECK(count_pids() == 1); // not repeated within the call
+    ps4_vfs_close(fd);
+    fd = open_ro("/app0/Paks/small.bin");
+    CHECK(fd >= 0 && ps4_vfs_pread(fd, b, 100, 0) == (ssize_t)SMALL && same("small.bin", b, 0, SMALL));
+    CHECK(count_pids() == 2);
+    ps4_vfs_close(fd);
+    printf("pkgref: hung helper -> EIO after the timeout, killed, restarted; death mid-reply -> EIO ok\n");
+}
+
+// pread(2) semantics: an error after some bytes is a short count, an error at the first byte is -1/EIO; zero length,
+// offsets at/after the end, offsets beyond 2^63 and lengths that overflow.
+static void test_partial_and_edges(void) {
+    uint8_t *b = malloc(4 * MAXRD);
+    set_env("FAKE_ERR_AFTER", "200000");
+    use_helper(1, 1);
+    char host[1200];
+    snprintf(host, sizeof host, "%s/Paks/big.bin", g_root);
+    nps5_segfile *f = nps5_segfile_lookup(host);
+    CHECK(f != NULL);
+    // round trips of MAXRD at 200000-MAXRD-10 and 199990 succeed, the third (at >= 200000) fails: a short count
+    CHECK(nps5_segfile_pread(f, b, 3 * MAXRD, 200000 - MAXRD - 10, NULL) == (ssize_t)(2 * MAXRD) &&
+          same("big.bin", b, 200000 - MAXRD - 10, 2 * MAXRD));
+    errno = 0;
+    CHECK(nps5_segfile_pread(f, b, 100, 200000, NULL) == -1 && errno == EIO);
+    int fd = open_ro("/app0/Paks/big.bin");
+    CHECK(fd >= 0 && ps4_vfs_pread(fd, b, 3 * MAXRD, 199000) == (ssize_t)MAXRD && same("big.bin", b, 199000, MAXRD));
+    CHECK(ps4_vfs_pread(fd, b, 1000, 200001) == -1 && errno == EIO);
+    // an mmap copy-in that fails before the end is refused (no silent zeros)
+    errno = 0;
+    CHECK(ps4_vfs_mmap(NULL, 3 * MAXRD, PROT_READ, MAP_PRIVATE, fd, 150000) == MAP_FAILED && errno == EIO);
+    ps4_vfs_close(fd);
+    set_env("FAKE_ERR_AFTER", NULL);
+    use_helper(1, 1);
+    f = nps5_segfile_lookup(host);
+    CHECK(f != NULL);
+    CHECK(nps5_segfile_pread(f, b, 0, 5, NULL) == 0);
+    CHECK(nps5_segfile_pread(f, b, 100, BIG, NULL) == 0);
+    CHECK(nps5_segfile_pread(f, b, 100, (uint64_t)1 << 63, NULL) == 0);
+    CHECK(nps5_segfile_pread(f, b, 100, UINT64_MAX, NULL) == 0);
+    CHECK(nps5_segfile_pread(f, b, SIZE_MAX, BIG - 7, NULL) == 7 && same("big.bin", b, BIG - 7, 7)); // no overflow
+    fd = open_ro("/app0/Paks/big.bin");
+    CHECK(fd >= 0);
+    errno = 0;
+    CHECK(ps4_vfs_pread(fd, b, 10, (off_t)-1) == -1 && errno == EINVAL);
+    CHECK(ps4_vfs_pread(fd, b, 0, 5) == 0);
+    CHECK(ps4_vfs_pread(fd, b, SIZE_MAX / 2, BIG - 3) == 3 && same("big.bin", b, BIG - 3, 3));
+    ps4_vfs_close(fd);
+    CHECK(nps5_pkgref_read(0, b, 0, 0) == 0);
+    CHECK(nps5_pkgref_read(-1, b, 10, 0) == -1 && errno == EIO);
+    CHECK(nps5_pkgref_read(100000, b, 10, 0) == -1 && errno == EIO);
+    // protocol v1 is line-based and the helper trims blanks: such paths are refused before any request
+    CHECK(nps5_pkgref_open("small.bin\n", SMALL) == -1);
+    CHECK(nps5_pkgref_open("a\nread 0 0 10", SMALL) == -1);
+    CHECK(nps5_pkgref_open(" small.bin", SMALL) == -1);
+    CHECK(nps5_pkgref_open("small.bin ", SMALL) == -1);
+    CHECK(nps5_pkgref_open("", SMALL) == -1);
+    const int a1 = nps5_pkgref_open("small.bin", SMALL), a2 = nps5_pkgref_open("small.bin", SMALL);
+    CHECK(a1 >= 0 && a1 == a2 && nps5_pkgref_open("small.bin", SMALL + 1) == -1);
+    free(b);
+    printf("pkgref: short read on a failure midway, EIO at the first byte, zero/EOF/2^63/overflow, path rules ok\n");
+}
+
+// The copy into the caller's buffer runs with no pkgref lock held: a store that faults into a (write-watch-like)
+// handler which waits for another reader must not deadlock with a pool of one helper. The handler here waits until a
+// second thread has finished a read through the same, only helper (2 s limit = the old code, which copied under the
+// helper's mutex), then opens the page.
+static uint8_t *g_prot_page;
+static _Atomic int g_in_handler, g_other_done, g_handler_timed_out;
+static void segv_wait(int sig, siginfo_t *si, void *uc) {
+    (void)sig;
+    (void)uc;
+    uint8_t *a = (uint8_t *)si->si_addr;
+    if (!g_prot_page || a < g_prot_page || a >= g_prot_page + 4096) _exit(99);
+    atomic_store(&g_in_handler, 1);
+    int i = 0;
+    for (; i < 200 && !atomic_load(&g_other_done); i++) {
+        struct timespec ts = {0, 10 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
+    if (i == 200) atomic_store(&g_handler_timed_out, 1);
+    mprotect(g_prot_page, 4096, PROT_READ | PROT_WRITE);
+}
+static void *other_reader(void *a) {
+    (void)a;
+    while (!atomic_load(&g_in_handler))
+        usleep(1000);
+    uint8_t b[64];
+    const int fd = open_ro("/app0/Paks/small.bin");
+    const ssize_t r = fd >= 0 ? ps4_vfs_pread(fd, b, 10, 0) : -1;
+    if (fd >= 0) ps4_vfs_close(fd);
+    if (r == (ssize_t)SMALL) atomic_store(&g_other_done, 1);
+    return NULL;
+}
+static void test_copy_outside_lock(void) {
+    use_helper(1, 1);
+    const int fd = open_ro("/app0/Paks/big.bin");
+    CHECK(fd >= 0);
+    { // open small.bin once so the second reader needs no lookup work
+        const int f2 = open_ro("/app0/Paks/small.bin");
+        if (f2 >= 0) ps4_vfs_close(f2);
+    }
+    g_prot_page = mmap(NULL, 4096, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0);
+    CHECK(g_prot_page != MAP_FAILED);
+    struct sigaction sa, old;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = segv_wait;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGBUS, &sa, &old);
+    struct sigaction old2;
+    sigaction(SIGSEGV, &sa, &old2);
+    pthread_t t;
+    pthread_create(&t, NULL, other_reader, NULL);
+    const ssize_t r = ps4_vfs_pread(fd, g_prot_page, 4096, 1000);
+    pthread_join(t, NULL);
+    sigaction(SIGBUS, &old, NULL);
+    sigaction(SIGSEGV, &old2, NULL);
+    CHECK(r == 4096 && same("big.bin", g_prot_page, 1000, 4096));
+    CHECK(atomic_load(&g_other_done) && !atomic_load(&g_handler_timed_out));
+    munmap(g_prot_page, 4096);
+    g_prot_page = NULL;
+    ps4_vfs_close(fd);
+    printf("pkgref: the copy into a faulting destination runs without the helper lock ok\n");
+}
+
+// The helper inherits only stdin, stdout and stderr (not the game's descriptors), and an empty signal mask.
+static void test_spawn_hygiene(void) {
+    char fdlog[1100], masklog[1100], v[1200];
+    snprintf(fdlog, sizeof fdlog, "%s/fd.txt", g_root);
+    snprintf(masklog, sizeof masklog, "%s/mask.txt", g_root);
+    const int leak = open("/dev/null", O_RDONLY); // not close-on-exec, like the game's own files
+    const int lfd = dup2(leak, 200);
+    close(leak);
+    CHECK(lfd == 200);
+    snprintf(v, sizeof v, "200:%s", fdlog);
+    set_env("FAKE_FDCHECK", v);
+    set_env("FAKE_MASKLOG", masklog);
+    sigset_t blk, old;
+    sigemptyset(&blk);
+    sigaddset(&blk, SIGTERM);
+    sigaddset(&blk, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &blk, &old);
+    use_helper(1, 1);
+    uint8_t b[64];
+    const int fd = open_ro("/app0/Paks/small.bin");
+    CHECK(fd >= 0 && ps4_vfs_pread(fd, b, 10, 0) == (ssize_t)SMALL);
+    ps4_vfs_close(fd);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    close(200);
+    set_env("FAKE_FDCHECK", NULL);
+    set_env("FAKE_MASKLOG", NULL);
+    char line[256] = "";
+    FILE *f = fopen(fdlog, "r");
+    CHECK(f && fgets(line, sizeof line, f) && !strcmp(line, "closed\n"));
+    if (f) fclose(f);
+    line[0] = 0;
+    f = fopen(masklog, "r");
+    CHECK(f && fgets(line, sizeof line, f) && !strcmp(line, "\n"));
+    if (f) fclose(f);
+    printf("pkgref: helper gets no inherited fds and an empty signal mask ok\n");
+}
+
+// The game is SIGKILLed: its helpers must not survive (they see EOF on stdin).
+static void test_parent_killed(void) {
+    unlink(g_pidfile);
+    nps5_segfile_reset();
+    const pid_t c = fork();
+    if (c == 0) {
+        use_helper(1, 2);
+        uint8_t b[64];
+        const int fd = open_ro("/app0/Paks/small.bin");
+        if (fd < 0 || ps4_vfs_pread(fd, b, 10, 0) != (ssize_t)SMALL) _exit(3);
+        for (;;)
+            pause();
+    }
+    for (int i = 0; i < 100 && count_pids() < 1; i++)
+        usleep(20000);
+    usleep(100000);
+    const pid_t hp = last_pid();
+    CHECK(hp > 0);
+    kill(c, SIGKILL);
+    int st;
+    waitpid(c, &st, 0);
+    int gone = 0;
+    for (int i = 0; i < 100 && !gone; i++) { // reparented to init/launchd, which reaps it once it exits
+        if (kill(hp, 0) != 0 && errno == ESRCH) gone = 1;
+        else usleep(20000);
+    }
+    CHECK(gone);
+    printf("pkgref: game SIGKILLed -> helper exits ok\n");
+}
+
+// Run with NPS5_VFS_READLOG + NPS5_VFS_RANGELOG set (tools/pkgref_unit.sh checks the log afterwards): known reads of a
+// package-backed file through read/pread/readv/mmap/AMPR and of an nps5seg/1 file through pread.
+static void test_rangelog_reads(void) {
+    use_helper(1, 2);
+    uint8_t *b = malloc(4 * MAXRD);
+    int fd = open_ro("/app0/Paks/big.bin");
+    CHECK(fd >= PS4_VFS_VIRTUAL_FD_BASE);
+    CHECK(ps4_vfs_read(fd, b, 1000) == 1000);                  // 0 +1000
+    CHECK(ps4_vfs_read(fd, b, 500) == 500);                    // 1000 +500
+    CHECK(ps4_vfs_pread(fd, b, 4096, 70000) == 4096);          // 70000 +4096
+    CHECK(ps4_vfs_pread(fd, b, 100, BIG - 10) == 10);          // clamped: BIG-10 +10
+    uint8_t *m = ps4_vfs_mmap(NULL, 8192, PROT_READ, MAP_PRIVATE, fd, 131072); // 131072 +8192
+    CHECK(m != MAP_FAILED);
+    if (m != MAP_FAILED) munmap(m, 8192);
+    ps4_vfs_close(fd);
+    fd = open_ro("/app0/Paks/segd.bin");
+    CHECK(fd >= PS4_VFS_VIRTUAL_FD_BASE && ps4_vfs_pread(fd, b, 300, 39900) == 300); // 39900 +300 across segments
+    ps4_vfs_close(fd);
+    test_apr("big.bin", BIG); // MAXRD-7 + 2*MAXRD+20, logged by host path
+    free(b);
 }
 
 static void test_args(void) {
@@ -521,7 +768,23 @@ static void test_segfile_regression(void) {
 
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
+    if (!strcmp(argv[1], "hole") && argc == 7) { // hole <app0 root> <guest path> <off> <len> <off2>: read, then read off2
+        // (run with NPS5_VFS_HOLE_CHECK=1 by tests/pkgref/pkgref_bootset_test.py on a sparse boot set file)
+        setenv("NPS5_TITLE_ID", "TESTPKG00", 1);
+        ps4_vfs_init(argv[2]);
+        const int fd = open_ro(argv[3]);
+        if (fd < 0) return 4;
+        const size_t n = (size_t)strtoull(argv[5], NULL, 0);
+        uint8_t *b = malloc(n ? n : 1);
+        if (ps4_vfs_pread(fd, b, n, (off_t)strtoull(argv[4], NULL, 0)) != (ssize_t)n) return 5;
+        printf("hole: first read ok\n");
+        fflush(stdout);
+        ps4_vfs_pread(fd, b, n, (off_t)strtoull(argv[6], NULL, 0)); // a hole: the check ends the process here
+        printf("hole: second read returned\n");
+        return 0;
+    }
     g_real = !strcmp(argv[1], "real");
+    const int rl_mode = !strcmp(argv[1], "rl");
     C = calloc(1, sizeof(GuestContext));
     C->mem_size = ARENA;
     C->mem_base = calloc(1, ARENA);
@@ -565,12 +828,14 @@ int main(int argc, char **argv) {
         snprintf(files, sizeof files,
                  "sub dir/b\xc3\xaf"
                  "g.bin:%u:1,small.bin:%u:2,empty.bin:0:4,lie.bin:1000:5,err.bin:5000:6,"
-                 "endless.bin:5000:7,real.bin:5000:3",
+                 "endless.bin:5000:7,real.bin:5000:3,hang.bin:5000:8,die.bin:300000:9",
                  BIG, SMALL);
         setenv("FAKE_FILES", files, 1);
         setenv("FAKE_LIE", "lie", 1);
         setenv("FAKE_ERR", "err", 1);
         setenv("FAKE_ENDLESS", "endless", 1);
+        setenv("FAKE_HANG", "hang", 1);
+        setenv("FAKE_DIE", "die", 1);
         setenv("FAKE_MAX_READ", "65536", 1);
         setenv("FAKE_PIDFILE", g_pidfile, 1);
         setenv("FAKE_ARGLOG", g_arglog, 1);
@@ -582,6 +847,8 @@ int main(int argc, char **argv) {
         make_stub("err.bin", "nps5pkgref/1", 5000, "err.bin");
         make_stub("endless.bin", "nps5pkgref/1", 5000, "endless.bin");
         make_stub("missing.bin", "nps5pkgref/1", 77, "missing.bin");
+        make_stub("hang.bin", "nps5pkgref/1", 5000, "hang.bin");
+        make_stub("die.bin", "nps5pkgref/1", 300000, "die.bin");
         make_stub("real.bin", "nps5pkgref/1", 5000, "real.bin");
         make_stub("junk.bin", "nps5pkgref/1", 5000, ""); // empty pkg_path: invalid
         { // a plain file with a stub next to it
@@ -611,6 +878,16 @@ int main(int argc, char **argv) {
             free(all);
         }
         ps4_vfs_init(root);
+        if (rl_mode) {
+            test_rangelog_reads();
+            nps5_pkgref_shutdown();
+            printf(fails ? "pkgref_unit(rl): %d FAILURES\n" : "pkgref_unit(rl): reads done\n", fails);
+            char cmd[1400];
+            snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s.ud0'", root, root);
+            if (system(cmd)) {
+            }
+            return fails ? 1 : 0; // exit: the range log is flushed by the VFS's atexit hook
+        }
         test_gating_off();
         use_helper(1, 2);
         test_basic("big.bin", BIG);
@@ -622,6 +899,11 @@ int main(int argc, char **argv) {
         test_args();
         test_threads();
         test_failures();
+        test_hang_and_die();
+        test_partial_and_edges();
+        test_spawn_hygiene();
+        test_copy_outside_lock();
+        test_parent_killed();
         test_plain_wins_and_listing();
         test_segfile_regression();
         nps5_pkgref_shutdown();
