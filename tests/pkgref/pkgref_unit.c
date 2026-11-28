@@ -723,6 +723,16 @@ static void test_args(void) {
     CHECK(!strcmp(line, "serve /nonexistent/synthetic.pkg --cache-dir /cachedir --cache-mib 64\n"));
     set_env("NPS5_PKG_CACHE_DIR", NULL);
     set_env("NPS5_PKG_CACHE_MIB", NULL);
+    unlink(g_arglog); // the default block cache keeps a pool of 2 helpers under 512 MiB
+    use_helper(1, 1);
+    fd = open_ro("/app0/Paks/small.bin");
+    CHECK(fd >= 0);
+    ps4_vfs_close(fd);
+    f = fopen(g_arglog, "r");
+    line[0] = 0;
+    CHECK(f && fgets(line, sizeof line, f));
+    if (f) fclose(f);
+    CHECK(!strcmp(line, "serve /nonexistent/synthetic.pkg --cache-mib 32\n"));
 }
 
 static void test_plain_wins_and_listing(void) {

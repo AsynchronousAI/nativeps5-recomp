@@ -36,6 +36,10 @@ extern char **environ;
 #define PR_MAX_FILES 65536
 #define PR_DEF_TIMEOUT_SEC 30
 #define PR_POOL_KEEP 4
+// Block cache per helper when NPS5_PKG_CACHE_MIB is not set (the helper's own default is 128). Measured on the 216 GB
+// package (review gta-pkgvfs2): a helper is about 162 MiB before any read (its block index) + the cache + ~40 MiB;
+// 32 MiB keeps the default pool of 2 under 512 MiB, and 128 gave no measurable hit-rate gain for random 4 KiB reads.
+#define PR_DEF_CACHE_MIB "32"
 
 typedef struct Buf {
     struct Buf *next;
@@ -326,10 +330,8 @@ static int spawn_helper(Helper *h) {
         argv[ac++] = "--cache-dir";
         argv[ac++] = (char *)cdir;
     }
-    if (cmib && *cmib) {
-        argv[ac++] = "--cache-mib";
-        argv[ac++] = (char *)cmib;
-    }
+    argv[ac++] = "--cache-mib";
+    argv[ac++] = (char *)((cmib && *cmib) ? cmib : PR_DEF_CACHE_MIB);
     argv[ac] = NULL;
     // Serialized: between pipe() and keepfd() the new fds are inheritable; a second helper spawned in that window
     // would get them (a leaked write end keeps a dead helper's stdin open). posix_spawn: no fork of this heavily

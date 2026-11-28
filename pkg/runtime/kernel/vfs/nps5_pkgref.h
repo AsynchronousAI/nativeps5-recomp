@@ -14,7 +14,8 @@
 //                                    only when the ones before are busy)
 //   NPS5_PKGFSD_TIMEOUT_SEC=<s>      a reply that does not come within s seconds (default 30, 0 = wait forever) is
 //                                    EIO; the helper is killed and restarted like a dead one
-//   NPS5_PKG_CACHE_DIR, NPS5_PKG_CACHE_MIB   passed on as --cache-dir / --cache-mib
+//   NPS5_PKG_CACHE_DIR, NPS5_PKG_CACHE_MIB   passed on as --cache-dir / --cache-mib (default 32: a helper is about
+//                                    160 MiB + cache + 40 MiB, so the default pool of 2 stays under 512 MiB)
 // Failures: an `err` reply is EIO for that read (the helper stays). A helper found dead before it saw a request is
 // restarted and the request repeated once (transparent); one that dies or hangs while answering makes that read EIO
 // and is restarted on the next request. One restart per helper; a second failure is final for it (the others go on).
