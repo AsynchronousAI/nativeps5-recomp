@@ -5,7 +5,7 @@
         "God of War Sons of Sparta (Unity PS5).",
         "NPS5_NP_WEBAPI_INIT_OK (experiment, r17): with sce::Np::CppWebApi::Common::initialize failing (offline stub NOT_SIGNED_IN) the game's PS5 init stops after '@MEGACAT - Is primary user, breaking loop' and the title never fades in; with it the init runs to 'Finished Initializing PS5 Scripts'. Title-only until it is understood which caller needs it."
     ],
-    "translate": {},
+    "translate": {"args": ["-allow-unsupported"]},
     "env": {
         "NPS5_AVPLAYER_CLOSE_CALLER_CTX": "1",
         "NPS5_NP_WEBAPI_INIT_OK": "1"

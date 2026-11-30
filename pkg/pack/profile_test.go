@@ -231,3 +231,45 @@ func TestAstroProfileSeeds(t *testing.T) {
 		}
 	}
 }
+
+// TestSpartaCronosProfilesTranslate: v1.4.5 ships Sons of Sparta (PPSA28997) and Cronos (PPSA24096) as buildable titles: `nps5 build`
+// on the shipped profile must pass -allow-unsupported (the lifter leaves a few MMX / absolute-address forms; without it the translate step stops),
+// neither takes -packed-layout, and Cronos carries the SAROS KosmicKrisp switches.
+func TestSpartaCronosProfilesTranslate(t *testing.T) {
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NPS5_PROFILES", "")
+	for _, id := range []string{"PPSA28997", "PPSA24096"} {
+		p, _, err := LoadProfile("", id, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, err := p.Args(func(string) bool { return true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range args {
+			if a == "-allow-unsupported" {
+				found = true
+			}
+			if a == "-packed-layout" {
+				t.Errorf("%s must not set -packed-layout", id)
+			}
+		}
+		if !found {
+			t.Errorf("%s translate args %v lack -allow-unsupported", id, args)
+		}
+	}
+	p, _, err := LoadProfile("", "PPSA24096", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"NPS5_KK_IMAGE_INT64", "NPS5_KK_BUFFER_INT64", "NPS5_KK_SWITCH_TREE", "NPS5_KK_RESIDENCY_LOCK"} {
+		if p.Env[k] != "1" {
+			t.Errorf("PPSA24096: %s=%q, want 1", k, p.Env[k])
+		}
+	}
+}
