@@ -1,0 +1,9 @@
+{
+    "name": "PPSA30552",
+    "notes": [
+        "A Game About Digging A Hole (PS5, Unreal Engine 5, AnyPS5 back end).",
+        "translate: -allow-unsupported: 13 MMX / absolute-address / system forms the lifter does not lower (51 sites in the dump, stubs that are never reached at run time); without it `nps5 build` stops at the translate step."
+    ],
+    "translate": {"args": ["-allow-unsupported"]},
+    "env": {}
+}

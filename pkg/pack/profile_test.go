@@ -241,7 +241,7 @@ func TestSpartaCronosProfilesTranslate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("NPS5_PROFILES", "")
-	for _, id := range []string{"PPSA28997", "PPSA24096"} {
+	for _, id := range []string{"PPSA28997", "PPSA24096", "PPSA30552"} {
 		p, _, err := LoadProfile("", id, repo)
 		if err != nil {
 			t.Fatal(err)
