@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"ps4-recomp/pkg/elfloader"
 	"strings"
 
 	"ps4-recomp/pkg/sfo"
@@ -124,7 +125,8 @@ func fileName(s string) string {
 }
 
 // checkExecutable refuses an executable the translator cannot read, so a build fails loudly instead of packaging
-// nothing: an empty file, a SELF-wrapped one (unwrap it first) or anything that is not an ELF.
+// nothing: an empty file or anything that is neither an ELF nor a (F)SELF container (the translator's loader unwraps a
+// SELF itself: the fake-signed eboot.bin of a dump is one).
 func checkExecutable(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -138,8 +140,8 @@ func checkExecutable(path string) error {
 		return fmt.Errorf("%s: empty executable", path)
 	case n == 4 && string(head) == "\x7fELF":
 		return nil
-	case n == 4 && head[0] == 0x54 && head[1] == 0x14 && head[2] == 0xF5 && head[3] == 0xEE:
-		return fmt.Errorf("%s: SELF-wrapped executable; give nps5 build the unwrapped ELF", path)
+	case n == 4 && elfloader.IsSELF(head):
+		return nil
 	default:
 		return fmt.Errorf("%s: not an ELF executable", path)
 	}
