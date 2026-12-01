@@ -191,7 +191,8 @@ func TestShippedProfile0119MetalFX(t *testing.T) {
 		t.Error("upscaling must come before dynres (its options set NPS5_ASTRO_DYNRES)")
 	}
 	up, rs := &p.Builds[0].Patches[idx["upscaling"]-1], &p.Builds[0].Patches[idx["render_scale"]-1]
-	if def, err := checkPatchOptions(up); err != nil || def != 0 || len(up.Options) != 3 || up.Options[0].Name != "off" || up.Options[1].Name != "metalfx900" ||
+	// v1.4.6 defaults as on 01.007 (USER decision 2026-12-01): upscaling metalfx720, render_scale auto
+	if def, err := checkPatchOptions(up); err != nil || def != 2 || len(up.Options) != 3 || up.Options[0].Name != "off" || up.Options[1].Name != "metalfx900" ||
 		up.Options[2].Name != "metalfx720" || up.Env != "NPS5_ASTRO_UPSCALING" || len(up.Options[0].Setenv) != 0 {
 		t.Errorf("upscaling options %+v %d %v", up.Options, def, err)
 	}
@@ -200,7 +201,7 @@ func TestShippedProfile0119MetalFX(t *testing.T) {
 			t.Errorf("option %s setenv %v (the tile grid is a table word here, not the GPU backend's 01.007 writer)", o.Name, o.Setenv)
 		}
 	}
-	if def, err := checkPatchOptions(rs); err != nil || def != 2 || len(rs.Options) != 3 || rs.Options[0].Name != "auto" || rs.Options[1].Name != "p540" ||
+	if def, err := checkPatchOptions(rs); err != nil || def != 0 || len(rs.Options) != 3 || rs.Options[0].Name != "auto" || rs.Options[1].Name != "p540" ||
 		rs.Options[2].Name != "p720" {
 		t.Errorf("render_scale options %+v %d %v", rs.Options, def, err)
 	}

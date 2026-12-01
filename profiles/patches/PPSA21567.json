@@ -81,9 +81,9 @@
         {
           "key": "upscaling",
           "title": "Upscaling",
-          "description": "Renders the 3D scene at 720p or 900p instead of 1080p and lets Apple MetalFX (spatial) scale it to the game's output size; menus and text stay sharp (the 01.007 setting of PPSA21564 on the 01.019 build: there the per-level sizes are tables, written before the game starts). 720p and 900p also set the level-0 light-tile grid and lock the dynamic resolution at level 0. Off is the game's own 1080p picture and upscaler. Default off on 01.019 until its shader lists are prepared for it.",
+          "description": "Renders the 3D scene at 720p or 900p instead of 1080p and lets Apple MetalFX (spatial) scale it to the game's output size; menus and text stay sharp (the 01.007 setting of PPSA21564 on the 01.019 build: there the per-level sizes are tables, written before the game starts). 720p and 900p also set the level-0 light-tile grid and lock the dynamic resolution at level 0. Off is the game's own 1080p picture and upscaler. The default is MetalFX 720p, as on 01.007.",
           "env": "NPS5_ASTRO_UPSCALING",
-          "default_option": "off",
+          "default_option": "metalfx720",
           "options": [
             {
               "name": "off",
@@ -232,12 +232,12 @@
         {
           "key": "render_scale",
           "title": "Render scale",
-          "description": "Automatic: the 3D scene drops to 540p while frames take longer than the budget (33 ms; NPS5_RENDER_TARGET_MS) and returns when there is headroom; 540p always; or the game's own level selection (default on 01.019). The switch uses the game's own dynamic-resolution pipeline sets (level 1 is built at 960x540). NPS5_RENDER=auto|720|540 chooses too. Assumes the Upscaling setting's 720p.",
-          "default_option": "p720",
+          "description": "Automatic: the 3D scene drops to 540p while frames take longer than the budget (33 ms; NPS5_RENDER_TARGET_MS) and returns when there is headroom; 540p always; or the game's own level selection. The switch uses the game's own dynamic-resolution pipeline sets (level 1 is built at 960x540). NPS5_RENDER=auto|720|540 chooses too. Assumes the Upscaling setting's 720p.",
+          "default_option": "auto",
           "options": [
             {
               "name": "auto",
-              "label": "Automatic (540p when frames are over budget)"
+              "label": "Automatic (540p when frames are over budget, default)"
             },
             {
               "name": "p540",
@@ -245,7 +245,7 @@
             },
             {
               "name": "p720",
-              "label": "The game's own level selection (default)"
+              "label": "The game's own level selection"
             }
           ],
           "sites": [

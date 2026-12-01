@@ -105,7 +105,7 @@ func TestShippedProfile0119Ports(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"fast_lighting": "", "garlic_pool": "game", "havok_contact_guard": "", "dynres": "game", "soft_cmdbuf_assert": "",
-		"upscaling": "off", "render_scale": "p720"}
+		"upscaling": "metalfx720", "render_scale": "auto"} // v1.4.6 defaults as on 01.007 (USER 2026-12-01)
 	ours := map[string]bool{"upscaling": true, "render_scale": true} // the 01.007 settings re-found on 01.019: not AstroHybrid sites
 	img := map[uint64][]byte{}
 	at := map[string]uint64{}
