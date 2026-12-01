@@ -27,6 +27,15 @@ func cstr(b []int8) string {
 }
 
 // volumeInfo returns the file system type name and the free bytes of the volume holding dir.
+// deviceOf is the device number of the volume holding p.
+func deviceOf(p string) (uint64, bool) {
+	var st syscall.Stat_t
+	if syscall.Stat(p, &st) != nil {
+		return 0, false
+	}
+	return uint64(st.Dev), true
+}
+
 func volumeInfo(dir string) (string, int64) {
 	var st syscall.Statfs_t
 	if syscall.Statfs(dir, &st) != nil {

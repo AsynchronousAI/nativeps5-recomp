@@ -29,6 +29,7 @@ type volOps interface {
 	MountOf(image string) (string, bool) // mount point of an attached image
 	Create(image, volname string) error  // create the sparse APFS image (and its parent folder)
 	Attach(image string) (string, error) // attach, -> mount point
+	SameDrive(a, b string) bool          // a and b (or their nearest existing parents) are on the same volume
 }
 
 func imagePaths(root, id string) (image, volname string) {
@@ -59,28 +60,45 @@ func titleDirWith(ops volOps, root, id string, useImage bool, logf func(string, 
 		return plain, nil
 	}
 	image, vol := imagePaths(root, id)
+	mnt, err := ensureImage(ops, image, vol, imageUse{dir: root, fs: fs, holds: "a build", what: "the " + id + " build",
+		alt: "set NPS5_HOME to a folder on the Mac's own disk", tail: "the " + id + " build lives there"}, logf)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(mnt, id), nil
+}
+
+// imageUse words the errors and the log line of ensureImage for one caller (title directory, -o output).
+type imageUse struct {
+	dir, fs     string // the folder on the foreign drive and its file system
+	holds, what string // "a build" / "the <id> build"
+	alt, tail   string // the other fix; what the log line ends with
+}
+
+// ensureImage returns the mount point of image, creating (sparse APFS) and attaching it when needed.
+func ensureImage(ops volOps, image, vol string, u imageUse, logf func(string, ...any)) (string, error) {
 	if mnt, ok := ops.MountOf(image); ok {
-		return filepath.Join(mnt, id), nil
+		return mnt, nil
 	}
 	created := false
 	if !ops.Exists(image) {
 		if err := ops.Create(image, vol); err != nil {
-			return "", fmt.Errorf("%s is on a drive formatted %s, which cannot hold a build; creating the APFS disk image %s for it failed: %v. "+
-				"Fix: free space on that drive (the image is sparse, it needs room for what the build writes), or set NPS5_HOME to a folder on the Mac's own disk", root, fs, image, err)
+			return "", fmt.Errorf("%s is on a drive formatted %s, which cannot hold %s; creating the APFS disk image %s for it failed: %v. "+
+				"Fix: free space on that drive (the image is sparse, it needs room for what the build writes), or %s", u.dir, u.fs, u.holds, image, err, u.alt)
 		}
 		created = true
 	}
 	mnt, err := ops.Attach(image)
 	if err != nil {
-		return "", fmt.Errorf("could not mount the APFS disk image %s that holds the %s build (%v). Fix: open it in Finder or run `hdiutil attach %s`, "+
-			"then try again; or set NPS5_HOME to a folder on the Mac's own disk", image, id, err, image)
+		return "", fmt.Errorf("could not mount the APFS disk image %s that holds %s (%v). Fix: open it in Finder or run `hdiutil attach %s`, "+
+			"then try again; or %s", image, u.what, err, image, u.alt)
 	}
 	verb := "mounted"
 	if created {
 		verb = "created and mounted"
 	}
-	logf("%s is on a drive formatted %s: %s the APFS disk image %s at %s; the %s build lives there", root, fs, verb, image, mnt, id)
-	return filepath.Join(mnt, id), nil
+	logf("%s is on a drive formatted %s: %s the APFS disk image %s at %s; %s", u.dir, u.fs, verb, image, mnt, u.tail)
+	return mnt, nil
 }
 
 // ResolveTitleDir is TitleDir with the APFS image rule above applied (mounting the image when needed).
@@ -147,6 +165,21 @@ func (hostVolOps) FSType(dir string) string {
 		}
 		if d == filepath.Dir(d) {
 			return ""
+		}
+	}
+}
+
+func (hostVolOps) SameDrive(a, b string) bool {
+	da, oka := deviceOf(existingParent(a))
+	db, okb := deviceOf(existingParent(b))
+	return oka && okb && da == db
+}
+
+// existingParent is p or its nearest existing parent.
+func existingParent(p string) string {
+	for d := p; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(d); err == nil || d == filepath.Dir(d) {
+			return d
 		}
 	}
 }

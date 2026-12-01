@@ -143,6 +143,11 @@ func Build(o Options) (string, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return "", err
 	}
+	// an -o folder on exFAT/FAT/NTFS/SMB: the signed bundle goes into an APFS disk image, a stand-in stays here (outimage.go)
+	plan, err := planOutput(out, t.ID, fileName(t.Name), logf)
+	if err != nil {
+		return "", err
+	}
 	if o.Jobs < 1 {
 		o.Jobs = runtime.NumCPU()
 	}
@@ -204,9 +209,16 @@ func Build(o Options) (string, error) {
 	}
 
 	logf("assembling the bundle")
-	app, err := assemble(bundleInput{Title: t, Profile: prof, Out: out, Binary: native, Image: filepath.Join(work, "guest_image.bin"), Kit: kit})
+	app, err := assemble(bundleInput{Title: t, Profile: prof, Out: plan.Dir, Binary: native, Image: filepath.Join(work, "guest_image.bin"), Kit: kit})
 	if err != nil {
 		return "", err
+	}
+	if plan.Stub != "" {
+		if err := writeStub(plan, app, fileName(t.Name), compile); err != nil {
+			return "", fmt.Errorf("stand-in bundle %s: %w", plan.Stub, err)
+		}
+		logf("the signed bundle is %s (in %s); %s mounts it and starts it", app, plan.Image, plan.Stub)
+		app = plan.Stub
 	}
 	if err := writeRecord(titleDir, t, app, prof.Name); err != nil {
 		return "", err

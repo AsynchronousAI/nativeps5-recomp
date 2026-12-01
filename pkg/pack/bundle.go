@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-//go:embed assets/launcher.c assets/launcher_gui.m
+//go:embed assets/launcher.c assets/launcher_gui.m assets/outstub.c
 var assets embed.FS
 
 // Toolkit is where the prebuilt third-party pieces come from.
@@ -370,6 +370,11 @@ func assemble(in bundleInput) (string, error) {
 		return "", err
 	}
 
+	// codesign refuses a bundle with AppleDouble "._*" files (written by macOS on a drive without Unix metadata; none on
+	// APFS/HFS+, where this finds nothing)
+	if _, err := stripAppleDouble(app); err != nil {
+		return "", err
+	}
 	// Ad-hoc signature, inside out. No hardened runtime (so no entitlements): tier-1 fragments are
 	// ad-hoc signed dylibs loaded with dlopen and the Vulkan ICD/AnyPS5 libraries are ad-hoc too, which
 	// library validation would refuse; without it nothing special is needed (docs/m3/packaging.md).
@@ -394,6 +399,12 @@ func assemble(in bundleInput) (string, error) {
 
 // BuildLauncher compiles the small AppKit game list into <out>/NPS5 Launcher.app.
 func BuildLauncher(out string) (string, error) {
+	if abs, err := filepath.Abs(out); err == nil {
+		out = abs
+	}
+	if err := launcherOutCheck(hostVolOps{}, out, os.Getenv(homeImageEnv) != "0"); err != nil {
+		return "", err
+	}
 	app := filepath.Join(out, "NPS5 Launcher.app")
 	_ = os.RemoveAll(app)
 	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {
