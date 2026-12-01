@@ -39,10 +39,10 @@ int64_t nps5_segio_seek(nps5_segio *s, int64_t off, int whence) {
     if (whence & NPS5_SEGIO_SIZE) return (int64_t)s->size;
     int64_t base;
     switch (whence & 0xffff) {
-    case SEEK_SET: base = 0; break;
-    case SEEK_CUR: base = (int64_t)s->pos; break;
-    case SEEK_END: base = (int64_t)s->size; break;
-    default: return -1;
+        case SEEK_SET: base = 0; break;
+        case SEEK_CUR: base = (int64_t)s->pos; break;
+        case SEEK_END: base = (int64_t)s->size; break;
+        default: return -1;
     }
     if ((off > 0 && base > INT64_MAX - off) || base + off < 0) return -1;
     s->pos = (uint64_t)(base + off);

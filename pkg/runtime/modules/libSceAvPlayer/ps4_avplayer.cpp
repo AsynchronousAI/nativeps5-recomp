@@ -495,8 +495,7 @@ public:
         if (nps5_segio *seg = nps5_segio_open(open_path)) {
             const int io_size = 256 * 1024;
             uint8_t *io_buf = (uint8_t *)av_malloc(io_size);
-            if (io_buf)
-                custom_io = avio_alloc_context(io_buf, io_size, 0, seg, segio_read_packet, nullptr, segio_seek);
+            if (io_buf) custom_io = avio_alloc_context(io_buf, io_size, 0, seg, segio_read_packet, nullptr, segio_seek);
             if (!custom_io) {
                 av_free(io_buf);
                 nps5_segio_close(seg);
