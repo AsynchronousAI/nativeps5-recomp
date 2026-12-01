@@ -8,7 +8,9 @@ LIBS="libavcodec libavformat libswscale libswresample libavutil"
 command -v ffmpeg >/dev/null && pkg-config --exists $LIBS || { echo "avloop_unit: SKIP (ffmpeg development files not found)"; exit 0; }
 INC=$(find pkg/runtime -type d | sed 's/^/-I/' | tr '\n' ' ')
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-clang++ -std=c++17 -O1 -g -w $INC $(pkg-config --cflags $LIBS) tests/avloop/avloop_unit.cpp -o "$T/avloop" $(pkg-config --libs $LIBS) || exit 1
+# avplayer_segio.c (package-backed movies) is replaced by a stub: the generated clip is a plain file.
+clang -O1 -g -w $INC -c tests/avloop/segio_stub.c -o "$T/segio_stub.o" || exit 1
+clang++ -std=c++17 -O1 -g -w $INC $(pkg-config --cflags $LIBS) tests/avloop/avloop_unit.cpp "$T/segio_stub.o" -o "$T/avloop" $(pkg-config --libs $LIBS) || exit 1
 "$T/avloop"; rc=$?
 [ $rc -ne 0 ] && echo "avloop_unit: exit status $rc"
 exit $rc
