@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-//go:embed assets/launcher.c assets/launcher_gui.m
+//go:embed assets/launcher.c assets/launcher_gui.m assets/outstub.c assets/imgmount.h
 var assets embed.FS
 
 // Toolkit is where the prebuilt third-party pieces come from.
@@ -33,6 +33,7 @@ type bundleInput struct {
 	Image   string // guest_image.bin
 	Kit     Toolkit
 	Verbose bool
+	Home    string // NPS5_HOME (real path) when it is on a foreign drive with the image on (titleimage.go), else ""
 }
 
 func run(name string, args ...string) (string, error) {
@@ -247,11 +248,10 @@ func assemble(in bundleInput) (string, error) {
 	defer os.RemoveAll(tmp)
 
 	// Executables: the launcher stub is CFBundleExecutable; the translated title sits next to it.
-	src := filepath.Join(tmp, "launcher.c")
-	b, _ := assets.ReadFile("assets/launcher.c")
-	if err := os.WriteFile(src, b, 0o644); err != nil {
+	if err := writeAssets(tmp, "launcher.c", "imgmount.h"); err != nil {
 		return "", err
 	}
+	src := filepath.Join(tmp, "launcher.c")
 	if err := compile("-O2", "-target", "arm64-apple-macos26.0", src, "-o", filepath.Join(macos, name)); err != nil {
 		return "", err
 	}
@@ -319,7 +319,6 @@ func assemble(in bundleInput) (string, error) {
 	}
 
 	// Resources.
-	vk := filepath.Base(in.Kit.Vulkan)
 	icd := map[string]any{"file_format_version": "1.0.1", "ICD": map[string]any{"library_path": "../../../Frameworks/" + filepath.Base(in.Kit.KKICD), "api_version": "1.4.0"}}
 	jb, _ := json.MarshalIndent(icd, "", "  ")
 	if err := os.WriteFile(filepath.Join(res, "vulkan", "icd.d", "kosmickrisp_icd.json"), jb, 0o644); err != nil {
@@ -336,33 +335,7 @@ func assemble(in bundleInput) (string, error) {
 	if err := os.WriteFile(filepath.Join(res, "profile.json"), pb, 0o644); err != nil {
 		return "", err
 	}
-	env := []string{
-		"# nps5 launch environment: ${CONTENTS} ${SUPPORT} ${HOME} are expanded by the launcher; variables already set win.",
-		"NPS5_TITLE_ID=" + t.ID,
-		"NPS5_TITLE=" + sanitize(name),
-		"PS4_APP_DIR=" + t.Dump, // the user's dump: read-only /app0, never copied
-		"VK_DRIVER_FILES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
-		"VK_ICD_FILENAMES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
-		"SDL_VULKAN_LIBRARY=${CONTENTS}/Frameworks/" + vk,
-		"PS4RECOMP_DATA_DIR=${SUPPORT}/userdata",
-		"NPS5_USERDATA_DIR=${SUPPORT}/userdata",
-		"NPS5_SAVEDATA_DIR=${SUPPORT}/savedata",
-		"PS4RECOMP_CACHE_DIR=${SUPPORT}/cache",
-		"ANYPS5_SHADER_CACHE_DIR=${SUPPORT}/gpu-cache",
-		"NPS5_GPU_CACHE_DIR=${SUPPORT}/gpu-cache",
-		"NPS5_TIER1_CACHE=${SUPPORT}/tier1_cache",
-		"NPS5_RUNS_DIR=${SUPPORT}/runs",
-		"NPS5_MKDIR=${SUPPORT}/userdata",
-		"NPS5_MKDIR=${SUPPORT}/savedata",
-	}
-	keys := make([]string, 0, len(in.Profile.Env))
-	for k := range in.Profile.Env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		env = append(env, k+"="+in.Profile.Env[k])
-	}
+	env := launchEnv(in, name, filepath.Base(in.Kit.Vulkan))
 	if err := os.WriteFile(filepath.Join(res, "launch.env"), []byte(strings.Join(env, "\n")+"\n"), 0o644); err != nil {
 		return "", err
 	}
@@ -370,6 +343,11 @@ func assemble(in bundleInput) (string, error) {
 		return "", err
 	}
 
+	// codesign refuses a bundle with AppleDouble "._*" files (written by macOS on a drive without Unix metadata; none on
+	// APFS/HFS+, where this finds nothing)
+	if _, err := stripAppleDouble(app); err != nil {
+		return "", err
+	}
 	// Ad-hoc signature, inside out. No hardened runtime (so no entitlements): tier-1 fragments are
 	// ad-hoc signed dylibs loaded with dlopen and the Vulkan ICD/AnyPS5 libraries are ad-hoc too, which
 	// library validation would refuse; without it nothing special is needed (docs/m3/packaging.md).
@@ -394,6 +372,12 @@ func assemble(in bundleInput) (string, error) {
 
 // BuildLauncher compiles the small AppKit game list into <out>/NPS5 Launcher.app.
 func BuildLauncher(out string) (string, error) {
+	if abs, err := filepath.Abs(out); err == nil {
+		out = abs
+	}
+	if err := launcherOutCheck(hostVolOps{}, out, os.Getenv(homeImageEnv) != "0"); err != nil {
+		return "", err
+	}
 	app := filepath.Join(out, "NPS5 Launcher.app")
 	_ = os.RemoveAll(app)
 	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {
@@ -404,11 +388,10 @@ func BuildLauncher(out string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	src := filepath.Join(tmp, "launcher_gui.m")
-	b, _ := assets.ReadFile("assets/launcher_gui.m")
-	if err := os.WriteFile(src, b, 0o644); err != nil {
+	if err := writeAssets(tmp, "launcher_gui.m", "imgmount.h"); err != nil {
 		return "", err
 	}
+	src := filepath.Join(tmp, "launcher_gui.m")
 	if err := compile("-O2", "-fobjc-arc", "-target", "arm64-apple-macos26.0", src, "-framework", "Cocoa", "-o", filepath.Join(app, "Contents", "MacOS", "NPS5 Launcher")); err != nil {
 		return "", err
 	}
@@ -421,4 +404,49 @@ func BuildLauncher(out string) (string, error) {
 		return "", err
 	}
 	return app, nil
+}
+
+// launchEnv is the content of Contents/Resources/launch.env (lines; read by assets/launcher.c).
+func launchEnv(in bundleInput, name, vk string) []string {
+	t := in.Title
+	env := []string{
+		"# nps5 launch environment: ${CONTENTS} ${SUPPORT} ${HOME} are expanded by the launcher; variables already set win.",
+		"NPS5_TITLE_ID=" + t.ID,
+		"NPS5_TITLE=" + sanitize(name),
+		"PS4_APP_DIR=" + t.Dump, // the user's dump: read-only /app0, never copied
+		"VK_DRIVER_FILES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
+		"VK_ICD_FILENAMES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
+		"SDL_VULKAN_LIBRARY=${CONTENTS}/Frameworks/" + vk,
+		"PS4RECOMP_DATA_DIR=${SUPPORT}/userdata",
+		"NPS5_USERDATA_DIR=${SUPPORT}/userdata",
+		"NPS5_SAVEDATA_DIR=${SUPPORT}/savedata",
+		"PS4RECOMP_CACHE_DIR=${SUPPORT}/cache",
+		"ANYPS5_SHADER_CACHE_DIR=${SUPPORT}/gpu-cache",
+		"NPS5_GPU_CACHE_DIR=${SUPPORT}/gpu-cache",
+		"NPS5_TIER1_CACHE=${SUPPORT}/tier1_cache",
+		"NPS5_RUNS_DIR=${SUPPORT}/runs",
+		"NPS5_MKDIR=${SUPPORT}/userdata",
+		"NPS5_MKDIR=${SUPPORT}/savedata",
+	}
+	if in.Home != "" {
+		// LaunchServices (Finder, open, NPS5 Launcher) drops NPS5_HOME: the launcher finds the home image through this
+		env = append(env, "NPS5_IMAGE_HOME="+in.Home)
+	}
+	keys := make([]string, 0, len(in.Profile.Env))
+	for k := range in.Profile.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+in.Profile.Env[k])
+	}
+	return env
+}
+
+// launchHome is bundleInput.Home for the support root root.
+func launchHome(ops volOps, root string, useImage bool) string {
+	if r := realPath(root); useImage && isForeign(ops.FSType(r)) {
+		return r
+	}
+	return ""
 }

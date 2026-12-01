@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 
+#include "imgmount.h"
+
 static void mkdir_p(const char *path) {
   char tmp[2048];
   snprintf(tmp, sizeof tmp, "%s", path);
@@ -62,6 +64,26 @@ int main(int argc, char **argv) {
   const char *nhome = getenv("NPS5_HOME");
   if (nhome && *nhome) snprintf(support, sizeof support, "%s/%s", nhome, id);
   else snprintf(support, sizeof support, "%s/Library/Application Support/nativeps5/%s", getenv("HOME") ? getenv("HOME") : "/tmp", id);
+  // an NPS5_HOME on exFAT/FAT/NTFS/SMB keeps the title directory in <NPS5_HOME>/nps5-<id>.sparsebundle (titleimage.go):
+  // mount it and keep saves, caches and logs inside it, not on the drive itself. LaunchServices (Finder, open, NPS5
+  // Launcher) drops NPS5_HOME, so the build also writes that home into launch.env as NPS5_IMAGE_HOME.
+  const char *ihome = NULL;
+  for (int i = 0; i < nl; i++) if (!strncmp(lines[i], "NPS5_IMAGE_HOME=", 16)) ihome = lines[i] + 16;
+  const char *imghome = (nhome && *nhome) ? nhome : (ihome && *ihome ? ihome : NULL);
+  if (imghome && nps5_image_on() && (imghome == ihome || nps5_foreign_fs(imghome))) {
+    char image[2300], mnt[2048], msg[4096];
+    snprintf(image, sizeof image, "%s/nps5-%s.sparsebundle", imghome, id);
+    if (!access(image, F_OK)) {
+      if (nps5_attach(image, mnt, sizeof mnt)) {
+        snprintf(msg, sizeof msg, "Could not mount the disk image %s that holds this game's data. Open it in Finder (or run hdiutil attach on it) and try again.", image);
+        return nps5_fail(76, msg);
+      }
+      snprintf(support, sizeof support, "%s/%s", mnt, id);
+    } else if (imghome == ihome) {
+      snprintf(msg, sizeof msg, "The disk image %s that holds this game's saves and caches is missing. Connect the drive it is on and try again.", image);
+      return nps5_fail(77, msg);
+    }
+  }
 
   char logs[2200], run[2200], log[2300], prev[2300];
   snprintf(logs, sizeof logs, "%s/logs", support);

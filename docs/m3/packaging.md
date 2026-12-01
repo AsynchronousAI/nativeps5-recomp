@@ -62,6 +62,18 @@ macOS ask the user once ("Title would like to access files in your Downloads fol
 the process blocks in `opendir` until it is answered. Unattended tests therefore used copies of the three small dumps under
 `/Users/Shared/nps5-dumps/` (not protected). Granting Full Disk Access to the .app also works.
 
+**exFAT/FAT/NTFS/SMB drives:** macOS writes an AppleDouble `._name` file next to every file there, which breaks the build
+and the bundle signature. A `$NPS5_HOME` on such a drive keeps each title directory in `$NPS5_HOME/nps5-<id>.sparsebundle` (APFS,
+sparse, mounted on demand). An `-o` folder on such a drive gets the signed bundle inside an APFS image (the title's home image when
+the home is on the same drive, else `<out>/nps5-<id>.sparsebundle`) and a stand-in `<out>/<Name>.app` whose executable mounts the image
+and execs the real launcher, so a double click, `open` and `nps5 play` work also after a replug. A launched title whose `NPS5_HOME` is
+on such a drive keeps its saves, caches and logs inside the home image (the build writes that home into `launch.env` as
+`NPS5_IMAGE_HOME`, since Finder and `open` drop `NPS5_HOME`), and NPS5 Launcher lists the titles in the images (mounted in the
+background; Reload retries a failed mount). Images are 200 GB sparse; each build needs 2 GB free on the drive. They are mounted with
+`diskutil image attach` (else `hdiutil attach`, else found in `hdiutil info`); temporaries of a killed create are removed after an hour;
+a read-only drive (NTFS) gets its own error. `NPS5_HOME_IMAGE=0` turns all of it off (with a warning line). `nps5 launcher -o`
+refuses such a folder.
+
 ## Launch environment and data (`launch.env`, expanded by the launcher; variables already set win, e.g. `open --env K=V`)
 
 Everything lives in `~/Library/Application Support/nativeps5/<titleId>/` (`$NPS5_HOME/<titleId>`): `build/` (translated code, tier-1

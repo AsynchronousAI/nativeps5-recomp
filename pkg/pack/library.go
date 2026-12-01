@@ -37,35 +37,66 @@ type Record struct {
 
 // List returns the built titles that still have their .app.
 func List() ([]Record, error) {
-	ents, err := os.ReadDir(SupportRoot())
+	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, "[nps5] "+f+"\n", a...) }
+	return listWith(hostVolOps{}, SupportRoot(), os.Getenv(homeImageEnv) != "0", logf)
+}
+
+// listWith reads the title records under root: <root>/<id>/title.json and, on a foreign home with the image on,
+// <id>/title.json inside each nps5-<id>.sparsebundle (mounted here; titleimage.go). A title found twice (an older plain
+// folder and an image, say) keeps its newest build.
+func listWith(ops volOps, root string, useImage bool, logf func(string, ...any)) ([]Record, error) {
+	ents, err := os.ReadDir(root)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	dirs := []string{}
 	for _, e := range ents {
-		dirs = append(dirs, filepath.Join(SupportRoot(), e.Name()))
+		dirs = append(dirs, filepath.Join(root, e.Name()))
 	}
-	// titles whose directory lives in an APFS disk image on an exFAT/FAT/NTFS home (titleimage.go): mounted here
-	for _, id := range imageTitleIDs(SupportRoot()) {
-		if d, err := ResolveTitleDir(id, nil); err == nil {
-			dirs = append(dirs, d)
-		} else {
-			fmt.Fprintf(os.Stderr, "[nps5] %v\n", err)
+	if useImage && isForeign(ops.FSType(root)) {
+		for _, id := range imageTitleIDs(root) {
+			if d, err := titleDirRoom(ops, root, id, true, false, logf); err == nil {
+				dirs = append(dirs, d)
+			} else {
+				logf("%v", err)
+			}
 		}
 	}
-	var out []Record
+	byID := map[string]Record{}
 	for _, d := range dirs {
 		b, err := os.ReadFile(filepath.Join(d, "title.json"))
 		if err != nil {
 			continue
 		}
 		var r Record
-		if json.Unmarshal(b, &r) == nil && r.App != "" {
-			out = append(out, r)
+		if json.Unmarshal(b, &r) != nil || r.App == "" {
+			continue
+		}
+		if old, ok := byID[r.ID]; !ok || builtAfter(r.Built, old.Built) {
+			byID[r.ID] = r
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	out := make([]Record, 0, len(byID))
+	for _, r := range byID {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
+}
+
+// builtAfter: RFC 3339 time a is later than b (unparsable times compare as text).
+func builtAfter(a, b string) bool {
+	ta, ea := time.Parse(time.RFC3339, a)
+	tb, eb := time.Parse(time.RFC3339, b)
+	if ea != nil || eb != nil {
+		return a > b
+	}
+	return ta.After(tb)
 }
 
 // PrintList is `nps5 list`.
@@ -116,6 +147,6 @@ func writeRecord(d string, t *Title, app, profile string) error {
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(Record{Title: *t, App: app, Profile: profile, Built: time.Now().Format(time.RFC3339)}, "", "  ")
+	b, _ := json.MarshalIndent(Record{Title: *t, App: app, Profile: profile, Built: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
 	return os.WriteFile(filepath.Join(d, "title.json"), b, 0o644)
 }
