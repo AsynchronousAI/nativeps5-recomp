@@ -29,6 +29,7 @@
 #include "ps4_vfs.h"
 #include "nps5_segfile.h"
 #include "nps5_pkgref.h"
+#include "avplayer_segio.h"
 #include "nps5_log.h"
 
 uint8_t g_nps5_level[NPS5_S_COUNT];
@@ -284,6 +285,45 @@ static void test_basic(const char *name, uint64_t size) {
     }
     CHECK(ps4_vfs_close(fd) == 0);
     free(b);
+}
+
+// AvPlayer's movie I/O (modules/libSceAvPlayer/avplayer_segio.h) over the same package-backed file: FFmpeg-style
+// sequential reads, seeks (SET/CUR/END/size query) and the end of the file; a plain host file is not taken.
+static void test_segio(const char *name, uint64_t size) {
+    char h[1100];
+    snprintf(h, sizeof h, "%s/Paks/%s", g_root, name);
+    nps5_segio *s = nps5_segio_open(h);
+    CHECK(s != NULL);
+    if (!s) return;
+    CHECK(nps5_segio_size(s) == size && nps5_segio_seek(s, 0, NPS5_SEGIO_SIZE) == (int64_t)size);
+    uint8_t *b = malloc(size + 70000);
+    uint64_t got = 0;
+    for (;;) {
+        const int r = nps5_segio_read(s, b + got, 1 + (int)(rnd() % 70000));
+        CHECK(r >= 0);
+        if (r <= 0) break;
+        got += (uint64_t)r;
+    }
+    CHECK(got == size && same(name, b, 0, size));
+    CHECK(nps5_segio_read(s, b, 10) == 0);
+    if (size > 1000) {
+        CHECK(nps5_segio_seek(s, (int64_t)size / 2, SEEK_SET) == (int64_t)size / 2);
+        CHECK(nps5_segio_read(s, b, 100) == 100 && same(name, b, size / 2, 100));
+        CHECK(nps5_segio_seek(s, -50, SEEK_CUR) == (int64_t)size / 2 + 50);
+        CHECK(nps5_segio_read(s, b, 10) == 10 && same(name, b, size / 2 + 50, 10));
+        CHECK(nps5_segio_seek(s, -7, SEEK_END) == (int64_t)size - 7);
+        CHECK(nps5_segio_read(s, b, 100) == 7 && same(name, b, size - 7, 7));
+    }
+    CHECK(nps5_segio_seek(s, -1, SEEK_SET) == -1 && nps5_segio_seek(s, 0, 7) == -1);
+    CHECK(nps5_segio_seek(s, (int64_t)size + 10, SEEK_SET) == (int64_t)size + 10 && nps5_segio_read(s, b, 5) == 0);
+    nps5_segio_close(s);
+    free(b);
+    snprintf(h, sizeof h, "%s/Paks/real_plain_for_segio.bin", g_root);
+    write_file(h, "plain", 5);
+    CHECK(nps5_segio_open(h) == NULL); // a plain file is opened by path, not through the VFS
+    unlink(h);
+    snprintf(h, sizeof h, "%s/Paks/no_such_movie.mp4", g_root);
+    CHECK(nps5_segio_open(h) == NULL);
 }
 
 static void test_apr(const char *name, uint64_t size) {
@@ -827,6 +867,7 @@ int main(int argc, char **argv) {
         struct stat st;
         CHECK(ps4_vfs_stat("/app0/Paks/badsize.bin", &st) == -1);
         test_basic("a.bin", 262144);
+        test_segio("a.bin", 262144);
         test_basic("b.txt", 300);
         test_apr("a.bin", 262144);
         // the helper must end when we close its pipe: no child is left behind
@@ -901,6 +942,8 @@ int main(int argc, char **argv) {
         test_gating_off();
         use_helper(1, 2);
         test_basic("big.bin", BIG);
+        test_segio("big.bin", BIG);
+        test_segio("small.bin", SMALL);
         test_basic("small.bin", SMALL);
         test_basic("empty.bin", 0);
         test_apr("big.bin", BIG);

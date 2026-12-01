@@ -5,6 +5,7 @@
 #include "recomp_runtime.h"
 #include "avplayer_sync_logic.h"
 #include "avplayer_vt.h"
+#include "avplayer_segio.h"
 #include <mutex>
 #include <set>
 class AvPlayer;
@@ -456,6 +457,21 @@ public:
         m_post_init_data = data;
     }
 
+    static int segio_read_packet(void *opaque, uint8_t *buf, int n) {
+        const int r = nps5_segio_read((nps5_segio *)opaque, buf, n);
+        return r > 0 ? r : (r == 0 ? AVERROR_EOF : AVERROR(EIO));
+    }
+    static int64_t segio_seek(void *opaque, int64_t off, int whence) {
+        const int64_t r = nps5_segio_seek((nps5_segio *)opaque, off, whence);
+        return r >= 0 ? r : AVERROR(EINVAL);
+    }
+    static void free_segio(AVIOContext *io) {
+        if (!io) return;
+        nps5_segio_close((nps5_segio *)io->opaque);
+        av_freep(&io->buffer);
+        avio_context_free(&io);
+    }
+
     int32_t add_source(const char *path) {
         if (!path || path[0] == '\0') return ORBIS_AVPLAYER_ERROR_INVALID_PARAMS;
         m_state.store(AvState::AddingSource);
@@ -473,9 +489,29 @@ public:
             return ORBIS_AVPLAYER_ERROR_OPERATION_FAILED;
         }
 
+        // A movie the VFS presents from a segmented file or a package (no plain host file): FFmpeg reads it through
+        // custom I/O on the logical file (avplayer_segio.h) instead of opening the path.
+        AVIOContext *custom_io = nullptr;
+        if (nps5_segio *seg = nps5_segio_open(open_path)) {
+            const int io_size = 256 * 1024;
+            uint8_t *io_buf = (uint8_t *)av_malloc(io_size);
+            if (io_buf)
+                custom_io = avio_alloc_context(io_buf, io_size, 0, seg, segio_read_packet, nullptr, segio_seek);
+            if (!custom_io) {
+                av_free(io_buf);
+                nps5_segio_close(seg);
+            } else {
+                context->pb = custom_io;
+                context->flags |= AVFMT_FLAG_CUSTOM_IO;
+                AVPLAYER_LOG("%s: %llu bytes through the VFS (segmented/package file)", path,
+                             (unsigned long long)nps5_segio_size(seg));
+            }
+        }
+
         if (avformat_open_input(&context, open_path, nullptr, nullptr) < 0) {
             AVPLAYER_LOG("Failed to open video file %s (open_path: %s)", path, open_path);
-            avformat_free_context(context);
+            avformat_free_context(context); // (open_input frees it on failure and sets it to NULL: a no-op then)
+            free_segio(custom_io);
             m_state.store(AvState::Error);
             return ORBIS_AVPLAYER_ERROR_OPERATION_FAILED;
         }
@@ -483,6 +519,7 @@ public:
         if (avformat_find_stream_info(context, nullptr) < 0) {
             AVPLAYER_LOG("Failed to find stream info for %s", path);
             avformat_close_input(&context);
+            free_segio(custom_io);
             m_state.store(AvState::Error);
             return ORBIS_AVPLAYER_ERROR_OPERATION_FAILED;
         }

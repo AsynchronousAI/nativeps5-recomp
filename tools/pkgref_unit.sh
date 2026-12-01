@@ -10,9 +10,9 @@ R=pkg/runtime
 OUT="${TMPDIR:-/tmp}/pkgref_unit.$$"
 INC=$(find $R -type d | sed 's/^/-I/' | tr '\n' ' ')
 FL="-O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -DRECOMP_ARM64_ASM=1 $INC"
-SRC="tests/pkgref/pkgref_unit.c $R/kernel/vfs/nps5_segfile.c $R/kernel/vfs/nps5_pkgref.c $R/kernel/vfs/ps4_vfs.c $R/kernel/vfs/ps4_pak.c $R/kernel/syscalls/ps4_syscalls.c $R/kernel/aio/ps4_aio.c $R/modules/libSceAmpr/nps5_ampr.c $R/kernel/equeue/ps4_equeue.c $R/core/ps4_sfo.c"
+SRC="tests/pkgref/pkgref_unit.c $R/modules/libSceAvPlayer/avplayer_segio.c $R/kernel/vfs/nps5_segfile.c $R/kernel/vfs/nps5_pkgref.c $R/kernel/vfs/ps4_vfs.c $R/kernel/vfs/ps4_pak.c $R/kernel/syscalls/ps4_syscalls.c $R/kernel/aio/ps4_aio.c $R/modules/libSceAmpr/nps5_ampr.c $R/kernel/equeue/ps4_equeue.c $R/core/ps4_sfo.c"
 # warnings: only for the files this change owns (the rest of the runtime is built with -Wno-everything by its own tests)
-clang -fsyntax-only -Wall -Wextra -Wno-unused-parameter -DRECOMP_ARM64_ASM=1 $INC $R/kernel/vfs/nps5_pkgref.c $R/kernel/vfs/nps5_segfile.c || exit 1
+clang -fsyntax-only -Wall -Wextra -Wno-unused-parameter -DRECOMP_ARM64_ASM=1 $INC $R/kernel/vfs/nps5_pkgref.c $R/kernel/vfs/nps5_segfile.c $R/modules/libSceAvPlayer/avplayer_segio.c || exit 1
 clang -O1 -g -Wno-everything -DRECOMP_ARM64_ASM=1 $INC $SRC -o "$OUT" 2> "$OUT.err"; rc=$?
 if [ $rc -ne 0 ]; then
   grep '^  "_' "$OUT.err" | sort -u | sed -E 's/^  "_([^"]+)".*/\1/' | awk '/^g_/{print "long long " $1 "[64];"; next} {print "long long " $1 "(void){return 0;}"}' > "$OUT.stubs.c"

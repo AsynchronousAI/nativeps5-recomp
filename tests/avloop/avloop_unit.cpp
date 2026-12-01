@@ -29,6 +29,12 @@ uint64_t recomp_vm_alloc(GuestContext *, size_t size) {
 int recomp_vm_free(GuestContext *, uint64_t, size_t) { return 0; } // bump allocator; the arena is freed at exit
 uintptr_t recomp_dispatch_miss(GuestContext *, uint64_t, uint32_t) { abort(); }
 void shim_unresolved_stub(GuestContext *) { abort(); } // NPS5_AVPLAYER_UNITY off path; main() turns it on
+// The clip is a plain host file: no segmented/package-backed movie (avplayer_segio.h), FFmpeg opens it by path.
+nps5_segio *nps5_segio_open(const char *) { return nullptr; }
+int nps5_segio_read(nps5_segio *, uint8_t *, int) { return -1; }
+int64_t nps5_segio_seek(nps5_segio *, int64_t, int) { return -1; }
+uint64_t nps5_segio_size(const nps5_segio *) { return 0; }
+void nps5_segio_close(nps5_segio *) {}
 }
 
 int main() {
