@@ -507,11 +507,37 @@ static int vfs_lf_mount(void *u, const char *g, const char *h) {
     return ps4_vfs_mount_ro(g, h);
 }
 
+// The level file as the guest would read it: the plain host file, else the segmented / package-backed file (<file>.nps5seg/,
+// e.g. a game folder made by tools/pkgref_stubs.py, whose bytes come from nps5-pkgfsd).
+static int vfs_lf_read(void *u, const char *host, char **buf, size_t *n) {
+    (void)u;
+    if (nps5_lf_read_file(host, buf, n)) return 1;
+    nps5_segfile *sf = nps5_segfile_lookup(host);
+    if (!sf) return 0;
+    const uint64_t sz = nps5_segfile_size(sf);
+    if (sz > (512u << 20)) return 0;
+    char *b = (char *)malloc((size_t)sz + 1);
+    if (!b) return 0;
+    uint64_t off = 0;
+    while (off < sz) {
+        const ssize_t r = nps5_segfile_pread(sf, b + off, (size_t)(sz - off), off, NULL);
+        if (r <= 0) break;
+        off += (uint64_t)r;
+    }
+    if (off != sz) {
+        free(b);
+        return 0;
+    }
+    *buf = b;
+    *n = (size_t)sz;
+    return 1;
+}
+
 static nps5_lf_state g_lf_state; // once per launch: ps4_vfs_init may run again, the mounts are re-made from this record
 static void vfs_mount_levelfix(void) {
     nps5_lf_env env = {
         ps4_vfs_title_id(), getenv("NPS5_LEVELFIX"), vfs_lf_resolve, vfs_lf_in_root, vfs_lf_cache, vfs_lf_mount, NULL,
-        &g_lf_state};
+        &g_lf_state, vfs_lf_read};
     nps5_levelfix_apply(&env, nps5_lf_table, sizeof(nps5_lf_table) / sizeof(nps5_lf_table[0]));
 }
 

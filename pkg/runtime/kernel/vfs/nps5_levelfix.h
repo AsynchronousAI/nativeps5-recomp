@@ -41,6 +41,10 @@ static const nps5_lf_entry nps5_lf_table[] = {
     {"PPSA21564", "hero_ape_escape", "data/prein/levels/hero_ape_escape/level.lvx",
      "717419584dc68f6231c860c93deb152cdce3f00185c3b06b7b294998061c7b3c", "delay_trigger", 59, "a1da091914d9c49b",
      "EnterDelay", "0.6", "8.0"},
+    // EU 01.019: the level file changed (new sha256); the same object (same id and name key, class, value) re-derived
+    {"PPSA21567", "hero_ape_escape", "data/prein/levels/hero_ape_escape/level.lvx",
+     "b9e4fc7ba22ff4deb5afdf2d20bb65d6bb1a9439a9969ebf31f0bbc266190ce7", "delay_trigger", 59, "a1da091914d9c49b",
+     "EnterDelay", "0.6", "8.0"},
 };
 
 // ---- sha256 -------------------------------------------------------------------------------------------------------------
@@ -245,6 +249,9 @@ typedef struct {
     int (*mount_ro)(void *u, const char *guest, const char *host);
     void *u;
     struct nps5_lf_state *st; // once-per-launch memory (NULL = every call runs)
+    // whole-file read of a resolved host path (1 = ok, *buf malloc'd with one spare byte); NULL = plain files only. The VFS
+    // passes one that also reads a package-backed / segmented file (<file>.nps5seg/), which has no plain host file.
+    int (*read_file)(void *u, const char *host, char **buf, size_t *n);
 } nps5_lf_env;
 
 // Once per launch: the mounts made by the first run, kept so a later init (which clears the mounts) can re-mount without
@@ -303,7 +310,7 @@ static int nps5_levelfix_run(const nps5_lf_env *env, const nps5_lf_entry *tab, s
         }
         char *src = NULL;
         size_t sn = 0;
-        if (!nps5_lf_read_file(host, &src, &sn)) {
+        if (!(env->read_file ? env->read_file(env->u, host, &src, &sn) : nps5_lf_read_file(host, &src, &sn))) {
             nps5_lf_log(e, "skipped: level file not readable");
             continue;
         }
