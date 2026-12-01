@@ -40,6 +40,53 @@ def tree(root):
     return sorted(res)
 
 
+def synth_pkg(path, entries):
+    """A synthetic PS5-style package: FIH header (outer PFS at 0x1000, 0x1000 bytes), then a CNT container at 0x3000
+    whose table holds a name table (id 0x200) and the given (id, name, data, flags) entries."""
+    import struct
+    names = b"\0" + b"".join(n.encode() + b"\0" for _, n, _, _ in entries)
+    rows, blobs, noff = [], [], 1
+    ents = [(0x200, None, names, 0)] + list(entries)
+    off = 0x20 + 0x20 * len(ents)
+    for eid, n, data, flags in ents:
+        no = 0 if n is None else noff
+        if n is not None:
+            noff += len(n) + 1
+        rows.append(struct.pack(">IIIIII", eid, no, flags, 0, off, len(data)) + bytes(8))
+        blobs.append(data)
+        off += len(data)
+    cnt = b"\x7fCNT" + bytes(12) + struct.pack(">I", len(ents)) + bytes(4) + struct.pack(">I", 0x20) + bytes(4)
+    cnt += b"".join(rows) + b"".join(blobs)
+    head = b"\x7fFIH" + bytes(12) + struct.pack("<QQ", 0x1000, 0x1000)
+    with open(path, "wb") as f:
+        f.write(head + bytes(0x3000 - len(head)) + cnt)
+
+
+def check_sce_sys(t):
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(40))
+    pj = json.dumps({"titleId": "TEST00001", "contentVersion": "01.000.000"}).encode() + b"\0\0"
+    pkg = os.path.join(t, "synth.pkg")
+    synth_pkg(pkg, [(0x2000, "param.json", pj, 0x8000000), (0x1200, "icon0.png", png, 0x8000000),
+                    (0x1220, "pic0.png", png, 0x80000000), (0x1240, "snd0.at9", b"RIFF" + bytes(8), 0),
+                    (0x1006, "pic1.png", b"notapng", 0)])
+    app = os.path.join(t, "appsce")
+    os.makedirs(app)
+    rc, out = run(["unused-helper", pkg, app, "--sce-sys-only", "--dry-run"])
+    check(rc == 0 and "sce_sys: copied=2 present=0 skipped=2" in out and tree(app) == [], "sce_sys dry-run: " + out)
+    rc, out = run(["unused-helper", pkg, app, "--sce-sys-only"])
+    check(rc == 0 and "copied=2 present=0 skipped=2" in out, "sce_sys copy: " + out)
+    check(tree(app) == ["sce_sys/icon0.png", "sce_sys/param.json"], "sce_sys tree: %r" % tree(app))
+    check(open(os.path.join(app, "sce_sys", "icon0.png"), "rb").read() == png, "icon bytes")
+    check(json.load(open(os.path.join(app, "sce_sys", "param.json")))["titleId"] == "TEST00001", "param.json (NULs cut)")
+    rc, out = run(["unused-helper", pkg, app, "--sce-sys-only"])
+    check("copied=0 present=2 skipped=2" in out, "sce_sys never overwrites: " + out)
+    notpkg = os.path.join(t, "notpkg.bin")
+    with open(notpkg, "wb") as f:
+        f.write(b"\x7fELF" + bytes(64))
+    rc, out = run(["unused-helper", notpkg, app, "--sce-sys-only"])
+    check(rc == 4 and "no CNT container" in out, "not a package: " + out)
+
+
 def main():
     selfmagic = bytes([0x54, 0x14, 0xF5, 0xEE])
     with tempfile.TemporaryDirectory() as t:
@@ -109,6 +156,8 @@ def main():
         # a helper that cannot start
         rc, _ = run(["/nonexistent/helper", "pkg", app4])
         check(rc == 3, "helper start failure")
+        # sce_sys from the outer CNT container of a synthetic package (no game data)
+        check_sce_sys(t)
     print("pkgref_stubs_test: %s" % ("all passed" if not fails else "%d FAILURES" % fails))
     return 1 if fails else 0
 

@@ -8,7 +8,12 @@
 # Small files can be extracted as real files instead (--extract-small). Real files are never overwritten.
 #
 #   pkgref_stubs.py <pkgfsd binary> <pkg> <app0 dir> [--cache-dir D] [--min-size BYTES] [--dry-run] [--verbose]
-#                   [--extract-small BYTES] [--extract-cap BYTES] [--keep-free BYTES]
+#                   [--extract-small BYTES] [--extract-cap BYTES] [--keep-free BYTES] [--no-sce-sys] [--sce-sys-only]
+#
+# sce_sys of the package: the app's param.json and its pictures (icon0.png, pic0-2.png) are not in the package's file
+# tree but in its outer CNT container, a plain table of named entries. Those few entries are copied to <app0>/sce_sys/
+# as real files (the .app bundler reads icon0.png and param.json), plain entries only: an entry marked encrypted is
+# skipped, nothing is decrypted. Real files are never overwritten. --sce-sys-only does only this (no helper needed).
 #
 # Prints counts and logical byte totals only; file names appear only with --verbose. SELF-wrapped executables (magic
 # 54 14 F5 EE) are never extracted (the eboot and the modules already exist unwrapped), and neither is
@@ -17,10 +22,19 @@ import argparse
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 
 SELF_MAGIC = bytes([0x54, 0x14, 0xF5, 0xEE])
+FIH_MAGIC = b"\x7fFIH"
+CNT_MAGIC = b"\x7fCNT"
+CNT_SCAN = 64 << 20          # the CNT container starts on a 4 KiB boundary within this distance after the outer PFS
+CNT_NAME_TABLE = 0x200       # entry id of the name table
+CNT_ENCRYPTED = 0x80000000   # entry flag: encrypted (skipped)
+SCE_SYS_NAMES = ("param.json", "icon0.png", "pic0.png", "pic1.png", "pic2.png")
+SCE_SYS_MAX = 64 << 20
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 NEVER_EXTRACT = {"sce_sys/about/right.sprx"}
 CHUNK = 1 << 20
 
@@ -133,6 +147,98 @@ def extract(h, fid, size, dest):
     os.replace(tmp, dest)
 
 
+def cnt_entries(pkg):
+    """The named entries of the outer CNT container of a PS5 package: [(name, offset, size, encrypted)], or None."""
+    try:
+        f = open(pkg, "rb")
+    except OSError:
+        return None
+    with f:
+        size = os.fstat(f.fileno()).st_size
+        h = f.read(0x20)
+        if len(h) < 0x20 or h[:4] != FIH_MAGIC:
+            return None
+        pfs_off, pfs_size = struct.unpack_from("<QQ", h, 0x10)
+        start = (pfs_off + pfs_size + 0xFFF) & ~0xFFF
+        base = None
+        for pos in range(start, min(size, start + CNT_SCAN), 0x1000):
+            f.seek(pos)
+            if f.read(4) == CNT_MAGIC:
+                base = pos
+                break
+        if base is None:
+            return None
+        f.seek(base)
+        hc = f.read(0x20)
+        if len(hc) < 0x20:
+            return None
+        n, tab = struct.unpack_from(">I", hc, 16)[0], struct.unpack_from(">I", hc, 24)[0]
+        if n == 0 or n > 4096:
+            return None
+        f.seek(base + tab)
+        t = f.read(n * 0x20)
+        if len(t) < n * 0x20:
+            return None
+        raw = [struct.unpack_from(">IIIIII", t, i * 0x20) for i in range(n)]
+        names = b""
+        for eid, _, flags, _, off, sz in raw:
+            if eid == CNT_NAME_TABLE and not flags & CNT_ENCRYPTED and sz <= 1 << 20:
+                f.seek(base + off)
+                names = f.read(sz)
+        out = []
+        for eid, noff, flags, _, off, sz in raw:
+            if not noff or noff >= len(names):
+                continue
+            end = names.find(b"\0", noff)
+            name = names[noff:end if end >= 0 else len(names)].decode("ascii", "replace")
+            if base + off + sz > size:
+                continue
+            out.append((name, base + off, sz, bool(flags & CNT_ENCRYPTED)))
+        return out
+
+
+def sce_sys_files(pkg, app0, dry_run=False, verbose=False):
+    """Copies the plain SCE_SYS_NAMES entries of the CNT container to <app0>/sce_sys/. -> (copied, present, skipped)
+    or None when the package has no CNT container."""
+    ents = cnt_entries(pkg)
+    if ents is None:
+        return None
+    copied = present = skipped = 0
+    with open(pkg, "rb") as f:
+        for name, off, sz, enc in ents:
+            if name not in SCE_SYS_NAMES:
+                continue
+            dest = os.path.join(app0, "sce_sys", name)
+            if os.path.lexists(dest):
+                present += 1
+                continue
+            if enc or sz == 0 or sz > SCE_SYS_MAX:
+                skipped += 1
+                continue
+            f.seek(off)
+            data = f.read(sz)
+            ok = data.startswith(PNG_MAGIC) if name.endswith(".png") else data.lstrip()[:1] == b"{"
+            if not ok:
+                skipped += 1
+                continue
+            if not dry_run:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest + ".part", "wb") as o:
+                    o.write(data.rstrip(b"\0") if name.endswith(".json") else data)
+                os.replace(dest + ".part", dest)
+            copied += 1
+            if verbose:
+                print("sce_sys", name)
+    return copied, present, skipped
+
+
+def print_sce_sys(r):
+    if r is None:
+        print("sce_sys: no CNT container (not a PS5 package file)")
+    else:
+        print("sce_sys: copied=%d present=%d skipped=%d" % r)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[2] if __doc__ else None)
     ap.add_argument("pkgfsd")
@@ -145,11 +251,17 @@ def main(argv=None):
     ap.add_argument("--extract-small", type=int, default=0)
     ap.add_argument("--extract-cap", type=int, default=1 << 30)
     ap.add_argument("--keep-free", type=int, default=8 << 30, help="free disk to keep when extracting")
+    ap.add_argument("--no-sce-sys", action="store_true", help="do not copy param.json/icon0.png/pic*.png from the CNT")
+    ap.add_argument("--sce-sys-only", action="store_true", help="only copy the sce_sys entries (no helper)")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.app0):
         print("error: app0 dir does not exist", file=sys.stderr)
         return 2
     app0 = os.path.abspath(a.app0)
+    if a.sce_sys_only:
+        r = sce_sys_files(a.pkg, app0, a.dry_run, a.verbose)
+        print_sce_sys(r)
+        return 0 if r is not None else 4
     c = dict(files=0, refused=0, existing=0, below_min=0, stubs=0, stubs_present=0, extracted=0, self_skipped=0,
              extract_limited=0)
     b = dict(listed=0, stub=0, extracted=0)
@@ -212,6 +324,8 @@ def main(argv=None):
     print("extracted=%d bytes=%d self_skipped=%d extract_limited=%d" % (c["extracted"], b["extracted"],
                                                                        c["self_skipped"], c["extract_limited"]))
     print("package_logical_bytes=%d" % b["listed"])
+    if not a.no_sce_sys:
+        print_sce_sys(sce_sys_files(a.pkg, app0, a.dry_run, a.verbose))
     return 0
 
 
