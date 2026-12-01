@@ -44,7 +44,7 @@ func moffsEnc(op byte, prefixes string, addr uint64) string {
 // mode, the accumulator on the accumulator side, and that x86asm reports the operand with no
 // base, no index and no scale. It also checks which forms moffsAbsolute claims.
 func TestMoffsDecodeShape(t *testing.T) {
-	const hi = 0x1122334455667788 // beyond int32 and beyond 2^32, bit 63 set
+	const hi = 0x9122334455667788 // beyond int32 and beyond 2^32, bit 63 set
 	const arena = 0x123456000     // beyond 2^32, the shape a guest global has
 	cases := []struct {
 		name  string
@@ -291,7 +291,7 @@ func checkAccesses(t *testing.T, name string, lines []string, allowed []string, 
 // accumulator side, a partial write keeping the rest of its register, and no trap.
 func TestMoffsLowered(t *testing.T) {
 	const arena = 0x123456000
-	const hi = 0x1122334455667788
+	const hi = 0x9122334455667788
 	cases := []struct {
 		name string
 		hex  string
