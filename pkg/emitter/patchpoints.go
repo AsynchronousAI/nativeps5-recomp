@@ -42,7 +42,9 @@ import (
 // or NPS5_PATCH_<KEY>).
 //
 // Site operations: "branch-always" and "branch-never" on a relative conditional branch (the
-// classic "jcc -> jmp" and "jcc -> nop" byte patches). Both keep the function's control-flow
+// classic "jcc -> jmp" and "jcc -> nop" byte patches), and "branch-never-if-zero" with a "reg": the
+// branch is not taken while that 64-bit register is zero (a NULL guard in front of code that
+// dereferences it; otherwise the game's own branch). Both keep the function's control-flow
 // graph a subset of the one the analysis saw, so flag liveness and block structure stay valid.
 // The only data-flow operations are the constant loads of a choice setting (below); anything
 // else is refused.
@@ -57,6 +59,9 @@ import (
 // may also name host environment variables it implies ("setenv": applied by the runtime unless
 // the user's environment already has the variable), so that one setting can switch a guest
 // constant and a host feature together (ASTRO BOT "Upscaling": render size + MetalFX).
+//
+// An override site may also be "add r32, r32|m32" with keep_negative (lifter.PatchOverrideAddOK):
+// the flags stay the add's own, and only its sign flag is guaranteed to agree with the register.
 //
 // LIVE choice sites (operations "override" and "data32") are for a setting the runtime changes
 // while the game runs (ASTRO BOT "Render scale": nps5_rscale.c picks one of the game's own
@@ -126,16 +131,23 @@ type PatchSite struct {
 	Values []string `json:"values,omitempty"`
 	// override: the instruction's own result stays when it is negative (bit 31 set).
 	KeepNegative bool `json:"keep_negative,omitempty"`
+	// branch-never-if-zero: the 64-bit guest register ("r15") whose zero value keeps the branch
+	// from being taken while the setting is on.
+	Reg string `json:"reg,omitempty"`
 }
 
 // Patch site operations.
 const (
 	PatchBranchAlways = "branch-always"
 	PatchBranchNever  = "branch-never"
-	PatchValue        = "value"
-	PatchValueF32     = "value-f32"
-	PatchOverride     = "override"
-	PatchData32       = "data32"
+	// PatchBranchNeverIfZero: with the setting on, the branch is not taken while Reg is zero (a
+	// NULL guard on a conditional branch into code that dereferences Reg); otherwise it is the
+	// game's own branch. Both successors exist already, so the control-flow graph is unchanged.
+	PatchBranchNeverIfZero = "branch-never-if-zero"
+	PatchValue             = "value"
+	PatchValueF32          = "value-f32"
+	PatchOverride          = "override"
+	PatchData32            = "data32"
 )
 
 // MaxPatchOptions is the number of options of one choice setting, MaxPatchValues the number of
@@ -210,6 +222,7 @@ type patchSiteBound struct {
 	kind    lifter.PatchValueKind
 	vals    []uint64 // value site: the slot's content per option
 	keepNeg bool     // override site: keep a negative own result
+	guard   string   // branch-never-if-zero site: the host register tested
 	own     uint64   // data32 site: the build's word (the runtime checks it before writing)
 }
 
@@ -316,6 +329,9 @@ func (e *AsmEmitter) bindPatchBuild(b *PatchBuild) (*patchState, error) {
 			if s.KeepNegative && s.Op != PatchOverride {
 				return nil, fmt.Errorf("patch %s: keep_negative at %s is for an override site", p.Key, s.Addr)
 			}
+			if s.Reg != "" && s.Op != PatchBranchNeverIfZero {
+				return nil, fmt.Errorf("patch %s: reg at %s is for a %s site", p.Key, s.Addr, PatchBranchNeverIfZero)
+			}
 			if s.Op == PatchData32 {
 				if !choice {
 					return nil, fmt.Errorf("patch %s: %s at %s needs a choice setting (options)", p.Key, s.Op, s.Addr)
@@ -359,13 +375,20 @@ func (e *AsmEmitter) bindPatchBuild(b *PatchBuild) (*patchState, error) {
 				continue
 			}
 			var always bool
+			var guard string
 			switch s.Op {
 			case PatchBranchAlways:
 				always = true
 			case PatchBranchNever:
+			case PatchBranchNeverIfZero:
+				host, ok := lifter.GuestGPR64(s.Reg)
+				if !ok {
+					return nil, fmt.Errorf("patch %s: %s at %s: reg %q is not a 64-bit general-purpose register", p.Key, s.Op, s.Addr, s.Reg)
+				}
+				guard = host
 			default:
-				return nil, fmt.Errorf("patch %s: operation %q at %s (supported: %s, %s, %s, %s, %s, %s)", p.Key, s.Op, s.Addr, PatchBranchAlways, PatchBranchNever,
-					PatchValue, PatchValueF32, PatchOverride, PatchData32)
+				return nil, fmt.Errorf("patch %s: operation %q at %s (supported: %s, %s, %s, %s, %s, %s, %s)", p.Key, s.Op, s.Addr, PatchBranchAlways, PatchBranchNever,
+					PatchValue, PatchValueF32, PatchOverride, PatchData32, PatchBranchNeverIfZero)
 			}
 			if choice {
 				return nil, fmt.Errorf("patch %s: %s at %s: a choice setting takes value sites only", p.Key, s.Op, s.Addr)
@@ -376,7 +399,7 @@ func (e *AsmEmitter) bindPatchBuild(b *PatchBuild) (*patchState, error) {
 			if !isRelCondBranch(inst) {
 				return nil, fmt.Errorf("patch %s: %s at %s is not a relative conditional branch (%s)", p.Key, s.Op, s.Addr, inst.String())
 			}
-			st.sites[guest] = patchSiteBound{guest: guest, slot: slot, always: always}
+			st.sites[guest] = patchSiteBound{guest: guest, slot: slot, always: always, guard: guard}
 			guests = append(guests, guest)
 		}
 		st.guests = append(st.guests, guests)
@@ -476,9 +499,19 @@ func (e *AsmEmitter) bindValueSite(p *Patch, s PatchSite, inst x86asm.Inst, gues
 		if _, _, err := lifter.PatchValueTarget(inst, b.kind); err != nil {
 			return b, err
 		}
+		if err := lifter.PatchOverrideAddOK(inst, s.KeepNegative); err != nil {
+			return b, err
+		}
 		vals, err := liveValues(p, s, lifter.PatchOverrideKeep)
 		if err != nil {
 			return b, err
+		}
+		if inst.Op == x86asm.ADD {
+			for _, v := range vals {
+				if v != lifter.PatchOverrideKeep && v >= 1<<31 {
+					return b, fmt.Errorf("value 0x%x on an add: below 2^31 so the sign flag agrees", v)
+				}
+			}
 		}
 		b.vals = vals
 		return b, nil
@@ -611,7 +644,7 @@ func (e *AsmEmitter) ApplyPatchProfile(p *PatchProfile) (*PatchReport, error) {
 		if s.value {
 			vs[a] = lifter.PatchValueSite{Slot: s.slot, Kind: s.kind, KeepNegative: s.keepNeg}
 		} else {
-			ls[a] = lifter.PatchSite{Slot: s.slot, Always: s.always}
+			ls[a] = lifter.PatchSite{Slot: s.slot, Always: s.always, GuardReg: s.guard}
 		}
 	}
 	e.lifter.SetPatchSites(ls)
@@ -630,6 +663,9 @@ func (s patchSiteBound) fact() []byte {
 	}
 	if s.value {
 		return []byte(fmt.Sprintf("PV%d,%d;", s.slot, s.kind))
+	}
+	if s.guard != "" {
+		return []byte(fmt.Sprintf("PP%d,%t,%s;", s.slot, s.always, s.guard))
 	}
 	return []byte(fmt.Sprintf("PP%d,%t;", s.slot, s.always))
 }

@@ -24,6 +24,92 @@
               "note": "lighting stage selection, function 0x73b43d0 (guest 0x77b43d0): 'test r14b,r14b; je' -> always the non-tiled renderer. Located by the unique byte signature of AstroHybrid v1.2.33 (non-tiled lighting; credit: AstroHybrid / imnotsharingmyname, pcportastrobot), same instruction as the 01.007 site 0x73eb996"
             }
           ]
+        },
+        {
+          "key": "garlic_pool",
+          "title": "GPU memory pool",
+          "description": "Raised gives the game's Garlic (GPU) memory pool 256 MiB more (0x97C00000 instead of 0x87C00000 bytes), the AstroHybrid 01.019 setting for levels that run out of GPU memory. Game is the size the game asks for.",
+          "default_option": "game",
+          "env": "NPS5_ASTRO_GARLIC_POOL",
+          "options": [
+            {
+              "name": "game",
+              "label": "Game (0x87C00000)"
+            },
+            {
+              "name": "raised",
+              "label": "Raised (+256 MiB)"
+            }
+          ],
+          "sites": [
+            {
+              "addr": "0x2a118e",
+              "bytes": "b80000c087",
+              "op": "value",
+              "func": "0x2a0bf0",
+              "func_size": 5568,
+              "func_sha256": "bebf459da1ac5b9fe6fa8a50f7c96fa0eb49339580b10fbc64e4b6ec6ce351ed",
+              "values": [
+                "0x87c00000",
+                "0x97c00000"
+              ],
+              "note": "memory setup, function 0x2a0bf0: 'mov eax, 0x87c00000' = the Garlic pool size (then 'lea rcx,[rax+0x18800000]; cmove rcx,rax'); credit: AstroHybrid v1.2.33 / imnotsharingmyname, pcportastrobot (site and intent; our own mechanism)"
+            }
+          ]
+        },
+        {
+          "key": "havok_contact_guard",
+          "title": "Physics contact guard",
+          "on": "On",
+          "off": "Off",
+          "description": "Skips a Havok contact update whose shape pointer is NULL instead of crashing (AstroHybrid 01.019 Havok fix). The game's own path otherwise.",
+          "default": true,
+          "env": "NPS5_ASTRO_HAVOK_GUARD",
+          "sites": [
+            {
+              "addr": "0x86d94b",
+              "bytes": "0f823a010000",
+              "op": "branch-never-if-zero",
+              "reg": "r15",
+              "func": "0x86c910",
+              "func_size": 5072,
+              "func_sha256": "8e5c1a19628f365258f448e3cd6bc674bad1f7e636b31281a19ab0be2aa93b12",
+              "note": "contact update, function 0x86c910: 'vucomiss xmm6,xmm7 ; jb 0x86da8b' enters the contact path, which reads [r15+0x1b] at 0x86daff; not taken while r15 is NULL. AstroHybrid patches the compare at 0x86d947 with the same intent; credit: AstroHybrid v1.2.33 / imnotsharingmyname, pcportastrobot (site and intent; our own mechanism)"
+            }
+          ]
+        },
+        {
+          "key": "dynres",
+          "title": "Dynamic resolution",
+          "description": "Fixed 1080p keeps the game's dynamic resolution at level 0 (1920x1080, the AstroHybrid 01.019 lock; needed before MetalFX upscaling returns on 01.019). Game lets the game pick its level.",
+          "default_option": "game",
+          "env": "NPS5_ASTRO_DYNRES",
+          "options": [
+            {
+              "name": "game",
+              "label": "Game (dynamic)"
+            },
+            {
+              "name": "fixed",
+              "label": "Fixed level 0 (1080p)"
+            }
+          ],
+          "sites": [
+            {
+              "addr": "0x73e5ab1",
+              "bytes": "44037308",
+              "op": "override",
+              "keep_negative": true,
+              "func": "0x73e59b0",
+              "func_size": 304,
+              "func_sha256": "61f6b5328fec275f2ded10aa4c76f8826259fbdec4c8d020b865bf42bc9633ea",
+              "values": [
+                "keep",
+                "0"
+              ],
+              "note": "level update, function 0x73e59b0: 'add r14d,[rbx+0x8] ; mov [rbx+0xc],r14d ; js ; ... cmp r14d,5' - only SF of the add is read (js), and keep_negative keeps it consistent; level 0 instead of the sum. AstroHybrid writes 'xor r14d,r14d' there; credit: AstroHybrid v1.2.33 / imnotsharingmyname, pcportastrobot (site and intent; our own mechanism)"
+            }
+          ]
         }
       ]
     }

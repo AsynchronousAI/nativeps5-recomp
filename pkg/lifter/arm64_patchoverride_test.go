@@ -53,13 +53,19 @@ func TestPatchOverrideTarget(t *testing.T) {
 		{"488b03", false},     // mov rax, [rbx]
 		{"8a03", false},       // mov al, [rbx]
 		{"b878563412", false}, // mov eax, imm (a "value" site)
-		{"0303", false},       // add eax, [rbx]
+		{"0303", true},        // add eax, [rbx] (allowed with keep_negative only: PatchOverrideAddOK)
+		{"44037308", true},    // add r14d, [rbx+0x8] (ASTRO BOT 01.019 dynamic-resolution level)
+		{"4801c8", false},     // add rax, rcx (64-bit)
 		{"8903", false},       // mov [rbx], eax
 	} {
 		_, _, err := PatchValueTarget(decodeHex(t, c.code), PatchValueOverride)
 		if (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.code, err)
 		}
+	}
+	if PatchOverrideAddOK(decodeHex(t, "44037308"), false) == nil || PatchOverrideAddOK(decodeHex(t, "44037308"), true) != nil ||
+		PatchOverrideAddOK(decodeHex(t, "8b03"), false) != nil {
+		t.Errorf("an override on an add needs keep_negative, a mov does not")
 	}
 	l := NewArm64LifterMode(nil, AddrBase)
 	l.SetPatchValueSites(map[uint64]PatchValueSite{0x30000: {Slot: 1, Kind: PatchValueData32}})
