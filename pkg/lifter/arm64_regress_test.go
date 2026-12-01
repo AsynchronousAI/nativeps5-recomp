@@ -523,7 +523,9 @@ func TestRegressX87UnusedTrap(t *testing.T) {
 
 // FS:[base+index*scale+disp] ignored base and index (0 sites); the address is now computed as
 // usual and the FS base (x27) added. Forms computeEffAddr cannot express trap (0 sites each):
-// addr32, MOV moffs64 (A0-A3), GS.
+// addr32 and GS. MOV with a 64-bit absolute address (moffs, A0-A3) is no longer one of them: the
+// offset is encoded in the instruction, so liftMov reaches it without computeEffAddr
+// (arm64_moffs_test.go).
 func TestRegressAddressingForms(t *testing.T) {
 	requireInOrder(t, "mov rax, fs:[rax+8]", liftBlock(t, "64488b4008")[0],
 		"mov x16, x19", "add x16, x16, #8", "add x16, x16, x27", "ldr x19, [x28, x16]")
@@ -531,13 +533,15 @@ func TestRegressAddressingForms(t *testing.T) {
 		"mov x16, x19", "add x16, x16, x21, lsl #3", "add x16, x16, x27", "ldr x19, [x28, x16]")
 	requireInOrder(t, "mov rax, fs:[0x28]", liftBlock(t, "64488b042528000000")[0], "add x16, x27, #40", "ldr x19, [x28, x16]")
 	for _, tc := range []struct{ name, hex string }{
-		{"mov eax, [moffs64]", "a10000001000000000"},
-		{"mov [moffs64], rax", "48a30000001000000000"},
 		{"mov rax, gs:[0]", "65488b042500000000"},
 		{"mov eax, [edi]", "678b07"},
 	} {
 		requireInOrder(t, tc.name, liftBlock(t, tc.hex)[0], "b _recomp_unsupported_instruction")
 	}
+	requireInOrder(t, "mov eax, [moffs64]", liftBlock(t, "a10000001000000000")[0],
+		"movz x16, #0x1000, lsl #16", "ldr w19, [x28, x16]")
+	requireInOrder(t, "mov [moffs64], rax", liftBlock(t, "48a30000001000000000")[0],
+		"movz x16, #0x1000, lsl #16", "str x19, [x28, x16]")
 	// LEA with addr32 accesses no memory: the sum, truncated to 32 bits (ASTRO BOT libc strcpy).
 	requireInOrder(t, "lea rax, [edi+eax]", liftBlock(t, "67488d0407")[0], "mov x16, x24", "add x16, x16, x19", "mov w16, w16", "mov x19, x16")
 	forbid(t, "nop [rax+rax]", liftBlock(t, "0f1f440000")[0], "b _recomp_unsupported_instruction")
