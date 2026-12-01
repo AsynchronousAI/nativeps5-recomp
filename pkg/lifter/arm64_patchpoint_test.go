@@ -258,3 +258,35 @@ func TestPatchGuardText(t *testing.T) {
 		t.Errorf("a forced-taken guard site was accepted")
 	}
 }
+
+// A patch point on a branch that consumes raw FCMP flags (fused vucomiss ; jb with a local target, the
+// ASTRO BOT 01.019 Havok contact site) is the fused lowering plus the flag-neutral prefix; without the
+// site the text is unchanged.
+func TestPatchPointOnFusedFpBranch(t *testing.T) {
+	const entry = 0x70000
+	// vucomiss xmm6,xmm7 ; jb +6 ; mov eax,1 ; ret ; mov ebx,7 ; ret
+	code := []string{"c5f82ef7", "7206", "b801000000", "c3", "bb07000000", "c3"}
+	plain := liftSeqCFG(t, NewArm64LifterMode(nil, AddrBase), execCase{name: "fp", code: code, cfg: true}, entry)
+	if !strings.Contains(strings.Join(plain, "\n"), "    b.lt L_fn_0x70000_loc_0x7000c") {
+		t.Skipf("the fused FP branch form is not used here:\n%s", strings.Join(plain, "\n"))
+	}
+	l := NewArm64LifterMode(nil, AddrBase)
+	l.SetPatchSites(map[uint64]PatchSite{entry + 4: {Slot: 2, GuardReg: "x15"}})
+	got := liftSeqCFG(t, l, execCase{name: "fp", code: code, cfg: true}, entry)
+	at := -1
+	for i, ln := range got {
+		if strings.Contains(ln, PatchFlagsSymbol+"@PAGE") && !strings.Contains(ln, "PAGEOFF") {
+			at = i
+			break
+		}
+	}
+	const n = 7 // adrp, add, ldrb, cbz, cbnz, b, label
+	if at < 0 || at+n > len(got) || !strings.HasPrefix(got[at+4], "    cbnz x15, L_pp_0x70004_") ||
+		got[at+5] != "    b L_fn_0x70000_loc_0x70006" {
+		t.Fatalf("no guard prefix on the fused branch:\n%s", strings.Join(got, "\n"))
+	}
+	rest := append(append([]string{}, got[:at]...), got[at+n:]...)
+	if strings.Join(rest, "\n") != strings.Join(plain, "\n") {
+		t.Errorf("the fused lowering around the prefix changed:\n%s\n--- plain\n%s", strings.Join(rest, "\n"), strings.Join(plain, "\n"))
+	}
+}
