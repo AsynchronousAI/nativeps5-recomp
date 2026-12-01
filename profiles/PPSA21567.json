@@ -1,0 +1,10 @@
+{
+    "name": "PPSA21567",
+    "translate": {
+        "gpu": "anyps5",
+        "args": [
+            "-allow-unsupported"
+        ]
+    },
+    "env": {}
+}

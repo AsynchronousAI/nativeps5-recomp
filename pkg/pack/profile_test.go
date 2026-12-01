@@ -273,3 +273,41 @@ func TestSpartaCronosProfilesTranslate(t *testing.T) {
 		}
 	}
 }
+
+// TestAstroEUProfileGeneric: the ASTRO BOT EU build (PPSA21567, 01.019 from the USER's package) is a different eboot from
+// PPSA21564 01.007, so its profile carries only the title-generic translate argument: none of the 01.007 address-keyed
+// inputs (patch sites, physsub function replacements, tier-1 seeds) and none of the physsub switches that drive them.
+func TestAstroEUProfileGeneric(t *testing.T) {
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NPS5_PROFILES", "")
+	p, _, err := LoadProfile("", "PPSA21567", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := p.Args(func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, a := range args {
+		if a == "-allow-unsupported" {
+			found = true
+		}
+		for _, bad := range []string{"-patches", "-hle-replace", "-seeds-from", "PPSA21564"} {
+			if strings.Contains(a, bad) {
+				t.Errorf("PPSA21567 translate arg %q carries a 01.007 address-keyed input (%s)", a, bad)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("PPSA21567 translate args %v lack -allow-unsupported", args)
+	}
+	for k := range p.Env {
+		if strings.HasPrefix(k, "NPS5_PHYS_") {
+			t.Errorf("PPSA21567 env sets %s (physsub tables are 01.007-only)", k)
+		}
+	}
+}
