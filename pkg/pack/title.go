@@ -7,6 +7,7 @@ package pack
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,9 @@ func ReadTitle(dir string) (*Title, error) {
 	}
 	if t.Eboot == "" {
 		return nil, fmt.Errorf("%s: no eboot.bin or eboot.elf", abs)
+	}
+	if err := checkExecutable(t.Eboot); err != nil {
+		return nil, err
 	}
 	sys := filepath.Join(abs, "sce_sys")
 	if _, err := os.Stat(filepath.Join(sys, "icon0.png")); err == nil {
@@ -117,4 +121,26 @@ func fileName(s string) string {
 		return "Title"
 	}
 	return s
+}
+
+// checkExecutable refuses an executable the translator cannot read, so a build fails loudly instead of packaging
+// nothing: an empty file, a SELF-wrapped one (unwrap it first) or anything that is not an ELF.
+func checkExecutable(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	head := make([]byte, 4)
+	n, _ := io.ReadFull(f, head)
+	switch {
+	case n == 0:
+		return fmt.Errorf("%s: empty executable", path)
+	case n == 4 && string(head) == "\x7fELF":
+		return nil
+	case n == 4 && head[0] == 0x54 && head[1] == 0x14 && head[2] == 0xF5 && head[3] == 0xEE:
+		return fmt.Errorf("%s: SELF-wrapped executable; give nps5 build the unwrapped ELF", path)
+	default:
+		return fmt.Errorf("%s: not an ELF executable", path)
+	}
 }
