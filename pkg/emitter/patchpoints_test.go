@@ -167,6 +167,22 @@ func TestPatchProfileFileAndStaleTable(t *testing.T) {
 	if s := pt.Sites[0]; s.Func == "" || s.FuncSize == 0 || len(s.FuncSHA256) != 64 || p.Builds[0].Version == "" {
 		t.Errorf("the shipped profile lacks the function identity: %+v", s)
 	}
+	// The 01.019 build (PPSA21567, the EU package): its own profile with its own sites, never the 01.007 ones.
+	q, err := LoadPatchProfile(filepath.Join("..", "..", "profiles", "patches", "PPSA21567.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Builds) != 1 || q.TitleID != "PPSA21567" || q.Builds[0].Version != "01.019" {
+		t.Fatalf("PPSA21567 profile %+v", q)
+	}
+	qt := q.Builds[0].Patches[0]
+	if qt.Key != "fast_lighting" || !qt.Default || qt.Env != "NPS5_ASTRO_FAST_LIGHTING" || len(qt.Sites) != 1 {
+		t.Errorf("PPSA21567 fast_lighting %+v", qt)
+	}
+	if s := qt.Sites[0]; s.Op != PatchBranchAlways || s.Bytes != "0f84f1080000" || len(s.FuncSHA256) != 64 ||
+		s.FuncSHA256 == pt.Sites[0].FuncSHA256 || s.Addr == pt.Sites[0].Addr {
+		t.Errorf("PPSA21567 site %+v", s)
+	}
 	dir := t.TempDir()
 	for name, body := range map[string]string{
 		"trailing.json": `{"title_id":"X","builds":[{"version":"1","patches":[]}]} {"x":1}`,

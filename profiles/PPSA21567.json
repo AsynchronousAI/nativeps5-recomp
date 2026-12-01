@@ -3,7 +3,9 @@
     "translate": {
         "gpu": "anyps5",
         "args": [
-            "-allow-unsupported"
+            "-allow-unsupported",
+            "-patches",
+            "profiles/patches/PPSA21567.json"
         ]
     },
     "env": {}

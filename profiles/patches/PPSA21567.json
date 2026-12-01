@@ -1,0 +1,31 @@
+{
+  "title_id": "PPSA21567",
+  "name": "ASTRO BOT",
+  "builds": [
+    {
+      "version": "01.019",
+      "patches": [
+        {
+          "key": "fast_lighting",
+          "title": "Lighting",
+          "on": "Fast (non-tiled)",
+          "off": "Full quality (tiled)",
+          "description": "Fast uses the game's own non-tiled lighting renderer and skips the tiled-lighting compute passes (the 01.007 setting of PPSA21564 at its 01.019 site; neon outline glow is slightly dimmer).",
+          "default": true,
+          "env": "NPS5_ASTRO_FAST_LIGHTING",
+          "sites": [
+            {
+              "addr": "0x73b4522",
+              "bytes": "0f84f1080000",
+              "op": "branch-always",
+              "func": "0x73b43d0",
+              "func_size": 6432,
+              "func_sha256": "ed4602887dae19d95d2628439a0fb4a41483117b1ad8586d622963ac4d33b3f5",
+              "note": "lighting stage selection, function 0x73b43d0 (guest 0x77b43d0): 'test r14b,r14b; je' -> always the non-tiled renderer. Located by the unique byte signature of AstroHybrid v1.2.33 (non-tiled lighting; credit: AstroHybrid / imnotsharingmyname, pcportastrobot), same instruction as the 01.007 site 0x73eb996"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

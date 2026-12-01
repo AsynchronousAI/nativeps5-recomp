@@ -296,7 +296,7 @@ func TestAstroEUProfileGeneric(t *testing.T) {
 		if a == "-allow-unsupported" {
 			found = true
 		}
-		for _, bad := range []string{"-patches", "-hle-replace", "-seeds-from", "PPSA21564"} {
+		for _, bad := range []string{"-hle-replace", "-seeds-from", "PPSA21564"} {
 			if strings.Contains(a, bad) {
 				t.Errorf("PPSA21567 translate arg %q carries a 01.007 address-keyed input (%s)", a, bad)
 			}
