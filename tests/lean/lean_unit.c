@@ -92,6 +92,10 @@ static uint64_t gen_arg(char k) {
 static void diff_one(const char *name, full_t full, lean_t lean, const char *kinds) {
   uint64_t a[6];
   for (int i = 0; i < 6; i++) a[i] = kinds[i] && i < (int)strlen(kinds) ? gen_arg(kinds[i]) : rnd();
+  // str(n)cpy / str(n)cat: the destination goes to the upper half of the region, never over the source. Overlapping
+  // string copies are undefined; the host libc runs off the end (or traps under _FORTIFY_SOURCE) when it happens.
+  if (!strcmp(name, "strcpy") || !strcmp(name, "strncpy") || !strcmp(name, "strcat") || !strcmp(name, "strncat"))
+      a[0] = REGION + RSIZE + rnd() % 0x400;
   static uint8_t snap[RSIZE * 2], mf[RSIZE * 2];
   fill_region();
   memcpy(snap, C->mem_base + REGION, sizeof snap);
