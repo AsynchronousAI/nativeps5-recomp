@@ -110,6 +110,26 @@
               "note": "level update, function 0x73e59b0: 'add r14d,[rbx+0x8] ; mov [rbx+0xc],r14d ; js ; ... cmp r14d,5' - only SF of the add is read (js), and keep_negative keeps it consistent; level 0 instead of the sum. AstroHybrid writes 'xor r14d,r14d' there; credit: AstroHybrid v1.2.33 / imnotsharingmyname, pcportastrobot (site and intent; our own mechanism)"
             }
           ]
+        },
+        {
+          "key": "soft_cmdbuf_assert",
+          "title": "Command buffer assert",
+          "on": "Log and continue",
+          "off": "Stop the game",
+          "description": "The game's command-buffer assert (one assert site, line 31 of its file) prints its message and continues instead of trapping (AstroHybrid 01.019 soft assert). Off traps as the game does without a debugger.",
+          "default": true,
+          "env": "NPS5_ASTRO_SOFT_ASSERT",
+          "sites": [
+            {
+              "addr": "0x4a0c3c",
+              "bytes": "7402",
+              "op": "branch-always",
+              "func": "0x4a0c10",
+              "func_size": 80,
+              "func_sha256": "ec262a8623f4829d50f50325c077a5062351b7c2a09bcf1a5ce58340d3e69697",
+              "note": "assert function 0x4a0c10: 'call 0x1aa0 ; test eax,eax ; je ; int 0x42' -> never the int 0x42 trap (brk in our lowering); the message print and int 0x41 (a no-op in our lowering) follow and it returns 0. AstroHybrid makes the whole function return 0; credit: AstroHybrid v1.2.33 / imnotsharingmyname, pcportastrobot (site and intent; our own mechanism)"
+            }
+          ]
         }
       ]
     }

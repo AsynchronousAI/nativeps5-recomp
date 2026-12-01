@@ -104,7 +104,7 @@ func TestShippedProfile0119Ports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"fast_lighting": "", "garlic_pool": "game", "havok_contact_guard": "", "dynres": "game"}
+	want := map[string]string{"fast_lighting": "", "garlic_pool": "game", "havok_contact_guard": "", "dynres": "game", "soft_cmdbuf_assert": ""}
 	img := map[uint64][]byte{}
 	at := map[string]uint64{}
 	for pi, p := range q.Builds[0].Patches {
@@ -142,6 +142,9 @@ func TestShippedProfile0119Ports(t *testing.T) {
 	}
 	if o := e.patch.sites[at["0x73e5ab1"]+replBias]; !o.keepNeg || o.vals[0] != lifter.PatchOverrideKeep || o.vals[1] != 0 {
 		t.Errorf("dynres %+v", o)
+	}
+	if b := e.patch.sites[at["0x4a0c3c"]+replBias]; b.value || !b.always || b.guard != "" {
+		t.Errorf("soft assert %+v", b)
 	}
 	if v := e.patch.sites[at["0x2a118e"]+replBias]; !v.value || v.vals[0] != 0x87c00000 || v.vals[1] != 0x97c00000 {
 		t.Errorf("garlic %+v", v)
