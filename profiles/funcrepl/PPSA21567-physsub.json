@@ -1,0 +1,19 @@
+{
+    "name": "physsub/PPSA21567-01.019",
+    "funcs": [
+        {
+            "name": "ApCloth::Step",
+            "addr": "0x10e08b0",
+            "size": 9168,
+            "sha256": "12fd614b8bc6a72be47eac2835f9cd782e5aeddcde9a6929ddca35e1abcc460b",
+            "shim": "nps5_physsub_cloth_step",
+            "wrap": true
+        }
+    ],
+    "params": [
+        {
+            "key": "physsub.cloth.skip_flag",
+            "value": "0x195"
+        }
+    ]
+}

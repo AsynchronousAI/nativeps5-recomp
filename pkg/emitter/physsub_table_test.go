@@ -62,3 +62,64 @@ func TestPhyssubTableWrapsEveryNamedDtclampSlot(t *testing.T) {
 		t.Error("BigLeafPlant dt clamp (slot 0) missing from the table")
 	}
 }
+
+// The 01.019 table (ASTRO BOT EU, PPSA21567): its own addresses (none of the 01.007 ones), every shim defined in the
+// runtime, the cloth step wrapped with its posed-cloth skip flag (cmp byte [rdi+0x195],0 at the entry of 01.019's
+// ApCloth::Step too; the AstroHybrid 01.019 cloth dt clamp, ours via the cloth shim), and the title profile loads it.
+func TestPhyssubTable0119(t *testing.T) {
+	src, err := os.ReadFile("../runtime/modules/libSceAnyPS5/nps5_physsub.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type tab struct {
+		Funcs []struct {
+			Name, Addr, Shim, Sha256 string
+			Size                     int
+			Wrap                     bool
+		} `json:"funcs"`
+		Params []struct{ Key, Value string } `json:"params"`
+	}
+	load := func(p string) tab {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var x tab
+		if err := json.Unmarshal(raw, &x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	old, eu := load("../../profiles/funcrepl/PPSA21564-physsub.json"), load("../../profiles/funcrepl/PPSA21567-physsub.json")
+	oldAddr := map[string]bool{}
+	for _, f := range old.Funcs {
+		oldAddr[f.Addr] = true
+	}
+	cloth := false
+	for _, f := range eu.Funcs {
+		if oldAddr[f.Addr] || len(f.Sha256) != 64 || f.Size <= 0 || !f.Wrap {
+			t.Errorf("01.019 entry %+v: 01.007 address, no identity or not a wrap", f)
+		}
+		if !regexp.MustCompile(`void ` + f.Shim + `\(GuestContext \*ctx\)`).Match(src) {
+			t.Errorf("shim %s is not defined in nps5_physsub.c", f.Shim)
+		}
+		cloth = cloth || (f.Shim == "nps5_physsub_cloth_step" && f.Addr == "0x10e08b0")
+	}
+	if !cloth {
+		t.Error("ApCloth::Step (0x10e08b0) is not wrapped")
+	}
+	skip := false
+	for _, p := range eu.Params {
+		skip = skip || (p.Key == "physsub.cloth.skip_flag" && p.Value == "0x195")
+	}
+	if !skip {
+		t.Error("physsub.cloth.skip_flag 0x195 missing")
+	}
+	raw, err := os.ReadFile("../../profiles/PPSA21567.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`"-hle-replace",\s*"profiles/funcrepl/PPSA21567-physsub.json"`).Match(raw) {
+		t.Error("profiles/PPSA21567.json does not load the 01.019 physsub table")
+	}
+}

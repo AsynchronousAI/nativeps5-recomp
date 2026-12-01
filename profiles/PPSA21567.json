@@ -5,7 +5,9 @@
         "args": [
             "-allow-unsupported",
             "-patches",
-            "profiles/patches/PPSA21567.json"
+            "profiles/patches/PPSA21567.json",
+            "-hle-replace",
+            "profiles/funcrepl/PPSA21567-physsub.json"
         ]
     },
     "env": {}
