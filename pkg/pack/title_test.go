@@ -5,6 +5,7 @@ package pack
 import (
 	"os"
 	"path/filepath"
+	"ps4-recomp/pkg/elfloader"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,6 @@ func TestReadTitleRefusesUnbuildableFolders(t *testing.T) {
 	}{
 		{"no eboot", nil, "no eboot.bin or eboot.elf"},
 		{"empty eboot", []byte{}, "empty executable"},
-		{"SELF-wrapped", []byte{0x54, 0x14, 0xF5, 0xEE, 0, 0, 0, 0}, "SELF-wrapped"},
 		{"not an ELF", []byte("garbage!"), "not an ELF"},
 	}
 	for _, c := range cases {
@@ -38,9 +38,17 @@ func TestReadTitleRefusesUnbuildableFolders(t *testing.T) {
 	}
 }
 
+// An ELF and a SELF container (the loader unwraps it; a dump's fake-signed eboot.bin is one) are both accepted.
 func TestReadTitleAcceptsAnElf(t *testing.T) {
+	for _, head := range [][]byte{[]byte("\x7fELF\x02\x01\x01"), elfloader.SELFMagic[:], elfloader.SELFMagicPS5[:]} {
+		readTitleWithEboot(t, head)
+	}
+}
+
+func readTitleWithEboot(t *testing.T, head []byte) {
+	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "eboot.bin"), []byte("\x7fELF\x02\x01\x01"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "eboot.bin"), head, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "sce_sys"), 0o755); err != nil {
