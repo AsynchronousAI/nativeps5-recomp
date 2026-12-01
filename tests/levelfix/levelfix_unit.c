@@ -73,6 +73,19 @@ static int f_mount(void *u, const char *g, const char *h) {
     return 0;
 }
 
+// a package-backed file: the bytes come from the reader, there is no plain host file
+static const char *G_STUB;
+static int f_stub_read(void *u, const char *host, char **buf, size_t *n) {
+    (void)u;
+    (void)host;
+    if (!G_STUB) return 0;
+    size_t k = strlen(G_STUB);
+    *buf = malloc(k + 1);
+    memcpy(*buf, G_STUB, k + 1);
+    *n = k;
+    return 1;
+}
+
 static void put(const char *root, const char *data) {
     char p[800];
     snprintf(p, sizeof p, "%s/lvl", root);
@@ -341,6 +354,49 @@ int main(void) {
         char *g = slurp(gp, NULL);
         CHECK(g && !strcmp(g, d));
         free(g);
+    }
+    // a level file with no plain host file (package-backed / segmented stub): read through the env's read_file; the source
+    // still has to hash to the table's src (it comes from the game folder)
+    FRESH();
+    setup(&f, tmp, d);
+    {
+        char gp[800];
+        snprintf(gp, sizeof gp, "%s/%s", f.app, REL);
+        unlink(gp);
+        G_STUB = d;
+        nps5_lf_env env = {"PPSATEST1", NULL, f_resolve, f_in_root, f_cache, f_mount, &f, NULL, f_stub_read};
+        f.mounted = 0;
+        CHECK(nps5_levelfix_run(&env, &E, 1) == 1 && f.mounted == 1);
+        size_t n;
+        char *o = slurp(f.mhost, &n);
+        CHECK(o && n == dn && strstr(o, ">8.0<") != NULL);
+        free(o);
+        CHECK(access(gp, F_OK) != 0); // nothing written into the game folder
+        nps5_lf_env plain = {"PPSATEST1", NULL, f_resolve, f_in_root, f_cache, f_mount, &f, NULL};
+        f.mounted = 0;
+        CHECK(nps5_levelfix_run(&plain, &E, 1) == 0 && f.mounted == 0); // without the reader: not readable, skipped
+        const char *src0 = E.src;
+        E.src = "1111111111111111111111111111111111111111111111111111111111111111";
+        f.mounted = 0;
+        CHECK(nps5_levelfix_run(&env, &E, 1) == 0 && f.mounted == 0); // other version behind the stub: skipped
+        E.src = src0;
+        G_STUB = NULL;
+    }
+    // the built-in table: both ASTRO versions carry the same fix, each for its own level file
+    {
+        const nps5_lf_entry *jp = NULL, *eu = NULL;
+        for (size_t i = 0; i < sizeof nps5_lf_table / sizeof nps5_lf_table[0]; i++) {
+            if (!strcmp(nps5_lf_table[i].title, "PPSA21564")) jp = &nps5_lf_table[i];
+            if (!strcmp(nps5_lf_table[i].title, "PPSA21567")) eu = &nps5_lf_table[i];
+        }
+        CHECK(jp && eu);
+        if (jp && eu) {
+            CHECK(!strcmp(jp->level, eu->level) && !strcmp(jp->rel, eu->rel) && !strcmp(jp->cls, eu->cls));
+            CHECK(jp->obj_len == eu->obj_len && !strcmp(jp->obj_hash, eu->obj_hash) && !strcmp(jp->attr, eu->attr));
+            CHECK(!strcmp(jp->old_v, eu->old_v) && !strcmp(jp->new_v, eu->new_v));
+            CHECK(strcmp(jp->src, eu->src) != 0 && strlen(eu->src) == 64);
+            CHECK(!strcmp(eu->src, "b9e4fc7ba22ff4deb5afdf2d20bb65d6bb1a9439a9969ebf31f0bbc266190ce7"));
+        }
     }
     // the whole table: ps4_vfs.c must not put the copy under a userdata kind directory
     {
