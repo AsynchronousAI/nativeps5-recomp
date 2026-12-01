@@ -70,6 +70,7 @@ SHIM(sceKernelAprSubmitCommandBufferAndGetResult); SHIM(sceKernelAprWaitCommandB
 SHIM(sceKernelAprSubmitCommandBuffer); SHIM(sceKernelAprSubmitCommandBufferAndGetId);
 SHIM(sceKernelAprGetFileSize); SHIM(sceKernelAddAmprEvent);
 SHIM(sceKernelIsTrinityMode); SHIM(sceKernelSetPrtAperture); SHIM(pthread_attr_setsolosched_np);
+SHIM(psml_initialize); SHIM(psml_not_initialized); SHIM(psml_mfsr2_initialize); SHIM(psml_mfsr2_not_initialized);
 SHIM(sceKernelGetOperationMode);
 SHIM(_sceLibcInternalThreadAtexit);
 SHIM(scePadSetVibrationMode);
@@ -904,6 +905,13 @@ static int check_wav(const char *wav) {
 
 static void test_misc(void) {
   reset_regs(); CALL(shim_sceKernelIsTrinityMode); CHECK(RAX32 == 0);
+  // libScePsml on a base PS5 (KytyPS5 libPsml.cpp): base API Initialize = NOT_TRINITY_MODE, the rest NOT_INITIALIZED;
+  // Mfsr2 Initialize = NOT_AVAILABLE, the rest NOT_INITIALIZED
+  reset_regs(); CALL(shim_psml_initialize); CHECK(RAX32 == 0x8a810012u);
+  reset_regs(); CALL(shim_psml_not_initialized); CHECK(RAX32 == 0x8a810001u);
+  reset_regs(); CALL(shim_psml_not_initialized); CHECK(RAX32 == 0x8a810001u);
+  reset_regs(); CALL(shim_psml_mfsr2_initialize); CHECK(RAX32 == 0x8a8a0012u);
+  reset_regs(); CALL(shim_psml_mfsr2_not_initialized); CHECK(RAX32 == 0x8a8a0001u);
   reset_regs(); C->rdi = 0x1000; C->rsi = 16; CALL(shim_pthread_attr_setsolosched_np); CHECK(RAX32 == 0);
   reset_regs(); C->rdi = 0x1000; C->rsi = 3; CALL(shim_pthread_attr_setsolosched_np); CHECK(RAX32 == 45);
   reset_regs(); C->rdi = 0; C->rsi = 0; CALL(shim_pthread_attr_setsolosched_np); CHECK(RAX32 == 22);
