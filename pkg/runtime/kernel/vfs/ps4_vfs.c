@@ -535,9 +535,15 @@ static int vfs_lf_read(void *u, const char *host, char **buf, size_t *n) {
 
 static nps5_lf_state g_lf_state; // once per launch: ps4_vfs_init may run again, the mounts are re-made from this record
 static void vfs_mount_levelfix(void) {
-    nps5_lf_env env = {
-        ps4_vfs_title_id(), getenv("NPS5_LEVELFIX"), vfs_lf_resolve, vfs_lf_in_root, vfs_lf_cache, vfs_lf_mount, NULL,
-        &g_lf_state, vfs_lf_read};
+    nps5_lf_env env = {ps4_vfs_title_id(),
+                       getenv("NPS5_LEVELFIX"),
+                       vfs_lf_resolve,
+                       vfs_lf_in_root,
+                       vfs_lf_cache,
+                       vfs_lf_mount,
+                       NULL,
+                       &g_lf_state,
+                       vfs_lf_read};
     nps5_levelfix_apply(&env, nps5_lf_table, sizeof(nps5_lf_table) / sizeof(nps5_lf_table[0]));
 }
 
@@ -1612,7 +1618,8 @@ static void vfs_hole_check(int fd, long long off, long long n) {
 }
 void ps4_vfs_readlog_note(int fd, long long off, long long n) {
   if (n <= 0) return;
-  if (g_hole_check && fd >= 0 && !ps4_vfs_is_virtual_fd(fd)) vfs_hole_check(fd, off, n); // a virtual fd has no host file
+  if (g_hole_check && fd >= 0 && !ps4_vfs_is_virtual_fd(fd))
+      vfs_hole_check(fd, off, n); // a virtual fd has no host file
   atomic_fetch_add_explicit(&nps5_vfs_bytes_read, (unsigned long long)n, memory_order_relaxed);
   const int ph = atomic_load_explicit(&nps5_vfs_phase, memory_order_relaxed);
   if (ph >= 0 && ph < LP_MAX) atomic_fetch_add_explicit(&g_lp_bytes[ph], (unsigned long long)n, memory_order_relaxed);
@@ -2341,8 +2348,8 @@ void *ps4_vfs_mmap(void *addr, size_t len, int prot, int flags, int fd,
     void *mem =
         mmap(addr, len, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     if (mem == MAP_FAILED) {
-      if (!snap.seg) pthread_mutex_unlock(&g_vfile_mutex);
-      return MAP_FAILED;
+        if (!snap.seg) pthread_mutex_unlock(&g_vfile_mutex);
+        return MAP_FAILED;
     }
     size_t short_by = 0;
     int err = 0;
@@ -2365,14 +2372,15 @@ void *ps4_vfs_mmap(void *addr, size_t len, int prot, int flags, int fd,
     }
     if (!snap.seg) pthread_mutex_unlock(&g_vfile_mutex);
     if (snap.seg && short_by) { // never hand out a mapping with silent zeros where the file has data
-      munmap(mem, len);
-      fprintf(stderr, "[vfs] mmap of vfd %d: copy-in failed 0x%zx bytes before the end (errno %d)\n", fd, short_by, err);
-      errno = EIO;
-      return MAP_FAILED;
+        munmap(mem, len);
+        fprintf(stderr, "[vfs] mmap of vfd %d: copy-in failed 0x%zx bytes before the end (errno %d)\n", fd, short_by,
+                err);
+        errno = EIO;
+        return MAP_FAILED;
     }
     if (g_rl_on && snap.seg && offset >= 0 && (uint64_t)offset < vf->file_size) {
-      const uint64_t m = vf->file_size - (uint64_t)offset < len ? vf->file_size - (uint64_t)offset : len;
-      ps4_vfs_readlog_note(fd, (long long)offset, (long long)m); // the copy-in is a read: range log
+        const uint64_t m = vf->file_size - (uint64_t)offset < len ? vf->file_size - (uint64_t)offset : len;
+        ps4_vfs_readlog_note(fd, (long long)offset, (long long)m); // the copy-in is a read: range log
     }
     mprotect(mem, len, prot);
     return mem;

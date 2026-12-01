@@ -9,9 +9,9 @@
 @interface AppDel : NSObject <NSApplicationDelegate>
 @property(strong) NSWindow *win;
 @property(strong) NSStackView *list;
-@property(strong) NSMutableDictionary<NSString *, NSString *> *mounts;  // image -> mount point
-@property(strong) NSMutableSet<NSString *> *pending;                     // images being mounted on the queue
-@property(strong) dispatch_queue_t queue;  // mounts run here, never on the main thread (the window stays responsive)
+@property(strong) NSMutableDictionary<NSString *, NSString *> *mounts; // image -> mount point
+@property(strong) NSMutableSet<NSString *> *pending; // images being mounted on the queue
+@property(strong) dispatch_queue_t queue; // mounts run here, never on the main thread (the window stays responsive)
 @end
 
 @implementation AppDel
@@ -29,32 +29,37 @@
 // mount mounts image on the queue (nps5_attach_cached: a failure is not retried until Reload) and refreshes the list
 // when it worked.
 - (void)mount:(NSString *)image {
-  if ([self.pending containsObject:image]) return;
-  [self.pending addObject:image];
-  dispatch_async(self.queue, ^{
-    char m[2048];
-    int rc = nps5_attach_cached(image.fileSystemRepresentation, m, sizeof m);
-    NSString *mnt = rc ? nil : @(m);
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self.pending removeObject:image];
-      if (mnt) { self.mounts[image] = mnt; [self reload:nil]; }
+    if ([self.pending containsObject:image]) return;
+    [self.pending addObject:image];
+    dispatch_async(self.queue, ^{
+      char m[2048];
+      int rc = nps5_attach_cached(image.fileSystemRepresentation, m, sizeof m);
+      NSString *mnt = rc ? nil : @(m);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self.pending removeObject:image];
+        if (mnt) {
+            self.mounts[image] = mnt;
+            [self reload:nil];
+        }
+      });
     });
-  });
 }
 // forget: Reload button, mount failures are tried again.
 - (void)forget:(id)sender {
-  dispatch_async(self.queue, ^{ nps5_attach_cache_reset(); });
-  [self.mounts removeAllObjects];
-  [self reload:nil];
+    dispatch_async(self.queue, ^{
+      nps5_attach_cache_reset();
+    });
+    [self.mounts removeAllObjects];
+    [self reload:nil];
 }
 // newer: RFC 3339 time a is later than b (text order when one does not parse).
 static BOOL newer(NSString *a, NSString *b) {
-  if (![a isKindOfClass:[NSString class]]) return NO;
-  if (![b isKindOfClass:[NSString class]]) return YES;
-  NSISO8601DateFormatter *f = [NSISO8601DateFormatter new];
-  NSDate *da = [f dateFromString:a], *db = [f dateFromString:b];
-  if (da && db) return [da compare:db] == NSOrderedDescending;
-  return [a compare:b] == NSOrderedDescending;
+    if (![a isKindOfClass:[NSString class]]) return NO;
+    if (![b isKindOfClass:[NSString class]]) return YES;
+    NSISO8601DateFormatter *f = [NSISO8601DateFormatter new];
+    NSDate *da = [f dateFromString:a], *db = [f dateFromString:b];
+    if (da && db) return [da compare:db] == NSOrderedDescending;
+    return [a compare:b] == NSOrderedDescending;
 }
 - (void)reload:(id)sender {
   for (NSView *v in [self.list.arrangedSubviews copy]) { [self.list removeArrangedSubview:v]; [v removeFromSuperview]; }
@@ -71,43 +76,46 @@ static BOOL newer(NSString *a, NSString *b) {
   };
   BOOL images = nps5_image_on() && nps5_foreign_fs([self root].fileSystemRepresentation);
   if (!self.queue) {
-    self.queue = dispatch_queue_create("nps5.mount", DISPATCH_QUEUE_SERIAL);
-    self.mounts = [NSMutableDictionary dictionary];
-    self.pending = [NSMutableSet set];
+      self.queue = dispatch_queue_create("nps5.mount", DISPATCH_QUEUE_SERIAL);
+      self.mounts = [NSMutableDictionary dictionary];
+      self.pending = [NSMutableSet set];
   }
   NSButton *again = [NSButton buttonWithTitle:@"Reload" target:self action:@selector(forget:)];
   [self.list addArrangedSubview:again];
   for (NSString *e in ents) {
-    if ([e hasPrefix:@"nps5-"] && [e hasSuffix:@".sparsebundle"]) {
-      if (!images) continue;
-      NSString *tid = [[e substringFromIndex:5] stringByDeletingPathExtension];
-      NSString *image = [[self root] stringByAppendingPathComponent:e];
-      NSString *mnt = self.mounts[image];
-      if (mnt && [fm fileExistsAtPath:mnt]) take(tid, [mnt stringByAppendingPathComponent:tid]);
-      else [self mount:image];  // listed when the mount is done
-    } else {
-      take(e, [[self root] stringByAppendingPathComponent:e]);
-    }
+      if ([e hasPrefix:@"nps5-"] && [e hasSuffix:@".sparsebundle"]) {
+          if (!images) continue;
+          NSString *tid = [[e substringFromIndex:5] stringByDeletingPathExtension];
+          NSString *image = [[self root] stringByAppendingPathComponent:e];
+          NSString *mnt = self.mounts[image];
+          if (mnt && [fm fileExistsAtPath:mnt])
+              take(tid, [mnt stringByAppendingPathComponent:tid]);
+          else
+              [self mount:image]; // listed when the mount is done
+      } else {
+          take(e, [[self root] stringByAppendingPathComponent:e]);
+      }
   }
   int n = 0;
   for (NSString *tid in [recs.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-    NSDictionary *t = recs[tid];
-    NSString *app = t[@"app"];
-    if (![fm fileExistsAtPath:app]) continue;
-    NSImageView *icon = [NSImageView imageViewWithImage:[[NSWorkspace sharedWorkspace] iconForFile:app]];
-    [icon.widthAnchor constraintEqualToConstant:48].active = YES;
-    [icon.heightAnchor constraintEqualToConstant:48].active = YES;
-    NSTextField *name = [NSTextField labelWithString:[NSString stringWithFormat:@"%@  (%@, %@)", t[@"name"], tid, t[@"version"]]];
-    name.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
-    [name setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSButton *play = [NSButton buttonWithTitle:@"Play" target:self action:@selector(play:)];
-    play.identifier = app;
-    NSStackView *row = [NSStackView stackViewWithViews:@[icon, name, play]];
-    row.spacing = 12;
-    row.alignment = NSLayoutAttributeCenterY;
-    [self.list addArrangedSubview:row];
-    [row.widthAnchor constraintEqualToAnchor:self.list.widthAnchor].active = YES;
-    n++;
+      NSDictionary *t = recs[tid];
+      NSString *app = t[@"app"];
+      if (![fm fileExistsAtPath:app]) continue;
+      NSImageView *icon = [NSImageView imageViewWithImage:[[NSWorkspace sharedWorkspace] iconForFile:app]];
+      [icon.widthAnchor constraintEqualToConstant:48].active = YES;
+      [icon.heightAnchor constraintEqualToConstant:48].active = YES;
+      NSTextField *name =
+          [NSTextField labelWithString:[NSString stringWithFormat:@"%@  (%@, %@)", t[@"name"], tid, t[@"version"]]];
+      name.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+      [name setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+      NSButton *play = [NSButton buttonWithTitle:@"Play" target:self action:@selector(play:)];
+      play.identifier = app;
+      NSStackView *row = [NSStackView stackViewWithViews:@[ icon, name, play ]];
+      row.spacing = 12;
+      row.alignment = NSLayoutAttributeCenterY;
+      [self.list addArrangedSubview:row];
+      [row.widthAnchor constraintEqualToAnchor:self.list.widthAnchor].active = YES;
+      n++;
   }
   if (!n) [self.list addArrangedSubview:[NSTextField labelWithString:@"No titles built yet. Run: nps5 build <title dir>"]];
 }

@@ -719,8 +719,10 @@ static void test_parent_killed(void) {
     waitpid(c, &st, 0);
     int gone = 0;
     for (int i = 0; i < 100 && !gone; i++) { // reparented to init/launchd, which reaps it once it exits
-        if (kill(hp, 0) != 0 && errno == ESRCH) gone = 1;
-        else usleep(20000);
+        if (kill(hp, 0) != 0 && errno == ESRCH)
+            gone = 1;
+        else
+            usleep(20000);
     }
     CHECK(gone);
     printf("pkgref: game SIGKILLed -> helper exits ok\n");
@@ -733,10 +735,10 @@ static void test_rangelog_reads(void) {
     uint8_t *b = malloc(4 * MAXRD);
     int fd = open_ro("/app0/Paks/big.bin");
     CHECK(fd >= PS4_VFS_VIRTUAL_FD_BASE);
-    CHECK(ps4_vfs_read(fd, b, 1000) == 1000);                  // 0 +1000
-    CHECK(ps4_vfs_read(fd, b, 500) == 500);                    // 1000 +500
-    CHECK(ps4_vfs_pread(fd, b, 4096, 70000) == 4096);          // 70000 +4096
-    CHECK(ps4_vfs_pread(fd, b, 100, BIG - 10) == 10);          // clamped: BIG-10 +10
+    CHECK(ps4_vfs_read(fd, b, 1000) == 1000); // 0 +1000
+    CHECK(ps4_vfs_read(fd, b, 500) == 500); // 1000 +500
+    CHECK(ps4_vfs_pread(fd, b, 4096, 70000) == 4096); // 70000 +4096
+    CHECK(ps4_vfs_pread(fd, b, 100, BIG - 10) == 10); // clamped: BIG-10 +10
     uint8_t *m = ps4_vfs_mmap(NULL, 8192, PROT_READ, MAP_PRIVATE, fd, 131072); // 131072 +8192
     CHECK(m != MAP_FAILED);
     if (m != MAP_FAILED) munmap(m, 8192);
@@ -818,7 +820,8 @@ static void test_segfile_regression(void) {
 
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
-    if (!strcmp(argv[1], "hole") && argc == 7) { // hole <app0 root> <guest path> <off> <len> <off2>: read, then read off2
+    if (!strcmp(argv[1], "hole") &&
+        argc == 7) { // hole <app0 root> <guest path> <off> <len> <off2>: read, then read off2
         // (run with NPS5_VFS_HOLE_CHECK=1 by tests/pkgref/pkgref_bootset_test.py on a sparse boot set file)
         setenv("NPS5_TITLE_ID", "TESTPKG00", 1);
         ps4_vfs_init(argv[2]);

@@ -18,7 +18,7 @@
 #include "nps5_mem.h"
 #include "nps5_patches.h"
 
-#define PD_KIND 5         // Nps5ChoiceValue.f32 of a start-time data site (patchpoints.go)
+#define PD_KIND 5 // Nps5ChoiceValue.f32 of a start-time data site (patchpoints.go)
 #define PD_KEEP (1ull << 63) // lifter.PatchOverrideKeep
 
 // One read-only (or writable) guest word. 0 = written.
@@ -59,15 +59,16 @@ int nps5_patchdata_apply(uint8_t *bias, uint64_t guest_lo, uint64_t guest_hi) {
             const uint32_t own = (uint32_t)v->values[d->noptions], want = (uint32_t)v->values[o];
             uint32_t cur = 0;
             if (!bias || v->site < guest_lo || v->site > guest_hi || guest_hi - v->site < 4) {
-                fprintf(stderr, "[ps4-settings] patch %s: table word 0x%llx is outside the guest image: nothing written\n",
+                fprintf(stderr,
+                        "[ps4-settings] patch %s: table word 0x%llx is outside the guest image: nothing written\n",
                         d->key, (unsigned long long)v->site);
                 bad = 1;
                 break;
             }
             memcpy(&cur, bias + v->site, 4);
             if (cur != own && cur != want) {
-                fprintf(stderr, "[ps4-settings] patch %s: table word 0x%llx holds %u, not %u: nothing written\n", d->key,
-                        (unsigned long long)v->site, cur, own);
+                fprintf(stderr, "[ps4-settings] patch %s: table word 0x%llx holds %u, not %u: nothing written\n",
+                        d->key, (unsigned long long)v->site, cur, own);
                 bad = 1;
             }
         }
@@ -83,7 +84,8 @@ int nps5_patchdata_apply(uint8_t *bias, uint64_t guest_lo, uint64_t guest_hi) {
             memcpy(&cur, bias + v->site, 4);
             if (cur == want) continue; // already the option's word
             if (pd_write32(bias + v->site, want) != 0) {
-                fprintf(stderr, "[ps4-settings] patch %s: table word 0x%llx could not be written (%d written before it)\n",
+                fprintf(stderr,
+                        "[ps4-settings] patch %s: table word 0x%llx could not be written (%d written before it)\n",
                         d->key, (unsigned long long)v->site, n);
                 refused = 1;
                 break;
@@ -92,7 +94,9 @@ int nps5_patchdata_apply(uint8_t *bias, uint64_t guest_lo, uint64_t guest_hi) {
             n++;
         }
         if (n)
-            fprintf(stderr, "[ps4-settings] patch %s: %d table word%s set before the game starts (%s; first guest 0x%llx: %u -> %u)\n",
+            fprintf(stderr,
+                    "[ps4-settings] patch %s: %d table word%s set before the game starts (%s; first guest 0x%llx: %u "
+                    "-> %u)\n",
                     d->key, n, n == 1 ? "" : "s", d->names[o], (unsigned long long)first, first_old, first_new);
         total += n;
     }
