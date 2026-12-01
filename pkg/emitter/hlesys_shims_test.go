@@ -127,3 +127,47 @@ func TestAstroStubsDefinedAndBound(t *testing.T) {
 		}
 	}
 }
+
+// libScePsml base API (PSSR 1): every NID of the KytyPS5 table binds by NID, Initialize to the not-trinity shim and the
+// rest to the not-initialized shim; the 13 NIDs ASTRO BOT EU 01.019 (PPSA21567) imports are all covered (they were
+// bound to the abort stub before); the Mfsr2 (PSSR 2) bindings are unchanged.
+func TestHlesysPsmlBaseNIDs(t *testing.T) {
+	if got, ok := LookupShim(psmlInitializeNID + "#A#B"); !ok || got != "shim_psml_initialize" {
+		t.Errorf("Psml Initialize %s -> %q,%v", psmlInitializeNID, got, ok)
+	}
+	if len(psmlNotInitializedNIDs) != 20 {
+		t.Errorf("psml table has %d NIDs besides Initialize, want 20 (KytyPS5 libPsml.cpp)", len(psmlNotInitializedNIDs))
+	}
+	seen := map[string]bool{psmlInitializeNID: true}
+	for _, nid := range psmlNotInitializedNIDs {
+		if seen[nid] {
+			t.Errorf("duplicate psml NID %s", nid)
+		}
+		seen[nid] = true
+		if got, ok := LookupShim(nid + "#A#B"); !ok || got != "shim_psml_not_initialized" {
+			t.Errorf("Psml NID %s -> %q,%v", nid, got, ok)
+		}
+	}
+	astroEU := []string{"+2KpvixvL6E", "3WVD91e12ZQ", "AHalTX9wFZY", "ArakEpzsZo0", "FSGaTQze0UY", "GHna9-DvnUk", "GJY0MvuTcs8",
+		"JaLBe0P3jSU", "LXq+6mIxpCw", "RUNLFro+qok", "eWoKNeB6V-k", "gxv3i+MTEzU", "jEevBXmagOQ"}
+	for _, nid := range astroEU {
+		if got, ok := LookupShim(nid + "#A#B"); !ok || !strings.HasPrefix(got, "shim_psml_") || strings.Contains(got, "mfsr2") {
+			t.Errorf("PPSA21567 import %s -> %q,%v", nid, got, ok)
+		}
+	}
+	if got, _ := LookupShim("o+NM86gEwFE#A#B"); got != "shim_psml_mfsr2_initialize" {
+		t.Errorf("Mfsr2 Initialize rebound to %q", got)
+	}
+	if got, ok := LookupShim("sceKernelIsTrinityMode"); !ok || got != "shim_sceKernelIsTrinityMode" {
+		t.Errorf("sceKernelIsTrinityMode -> %q,%v", got, ok)
+	}
+	src, err := os.ReadFile(filepath.Join("..", "runtime", "modules", "libSceHlesys", "nps5_hlesys.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fn := range []string{"shim_psml_initialize", "shim_psml_not_initialized"} {
+		if !regexp.MustCompile(`(?m)^void\s+` + fn + `\s*\(\s*GuestContext`).Match(src) {
+			t.Errorf("%s not defined in nps5_hlesys.c", fn)
+		}
+	}
+}

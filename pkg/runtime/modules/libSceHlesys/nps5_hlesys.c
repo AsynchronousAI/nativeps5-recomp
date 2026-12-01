@@ -95,6 +95,19 @@ void shim_psml_mfsr2_initialize(GuestContext *ctx) {
 }
 void shim_psml_mfsr2_not_initialized(GuestContext *ctx) { RET32(ctx, (int32_t)0x8a8a0001u); }
 
+// ---- libScePsml base API (PSSR 1 upscaler, PS5 Pro only; PPSA21567) ------------------------------------
+// Behaviour as upstream KytyPS5 (GPL-2.0, src/libs/libPsml.cpp, namespace LibPsml) on a base console: Initialize
+// answers NOT_TRINITY_MODE (0x8a810012) outside Pro ("trinity") mode, every other entry NOT_INITIALIZED (0x8a810001)
+// (the context calls through CheckContext), so the title keeps its base-PS5 path. Bound by NID.
+void shim_psml_initialize(GuestContext *ctx) {
+    hs_once("scePsmlInitialize", "base PS5: not trinity mode (0x8a810012)");
+    RET32(ctx, (int32_t)0x8a810012u);
+}
+void shim_psml_not_initialized(GuestContext *ctx) {
+    hs_once("scePsml (not initialized)", "base PS5: 0x8a810001");
+    RET32(ctx, (int32_t)0x8a810001u);
+}
+
 // ---- NpEntitlementAccess / NpManager account queries (PPSA07631) ----------------------------------------
 // Behaviour of upstream KytyPS5 (GPL-2.0: libNpEntitlementAccess.cpp, network.cpp) for an offline, signed-out
 // user: the game is the full SKU, no game trial, account age/language not available (SIGNED_OUT 0x80550006).

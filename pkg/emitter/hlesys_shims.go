@@ -165,7 +165,32 @@ func init() {
 	for _, nid := range []string{"1ic5q-kdOsc", "gMduXCLYrNg", "0GAw7SmkwII", "5z2gBlqxJ+0", "m9JLPc3wOQw", "Kyy1baXgaVU", "ZLL31lzzxr4", "lrJwpLjKXRc"} {
 		CanonicalShims[nid] = "shim_psml_mfsr2_not_initialized"
 	}
+	// libScePsml base API (PSSR 1, Pro only) by NID: Initialize, then every other entry of the KytyPS5 libPsml.cpp
+	// table (the names are not in our NID table). ASTRO BOT EU 01.019 (PPSA21567) imports 13 of them.
+	CanonicalShims[psmlInitializeNID] = "shim_psml_initialize"
+	for _, nid := range psmlNotInitializedNIDs {
+		CanonicalShims[nid] = "shim_psml_not_initialized"
+	}
 	if _, dup := CanonicalShims["scePthreadAttrSetsolosched"]; !dup {
 		CanonicalShims["scePthreadAttrSetsolosched"] = "shim_pthread_attr_setsolosched_np"
 	}
+}
+
+// libScePsml base API NIDs (KytyPS5 src/libs/libPsml.cpp, namespace LibPsml, LIB_FUNC table).
+const psmlInitializeNID = "3WVD91e12ZQ"
+
+var psmlNotInitializedNIDs = []string{
+	"+2KpvixvL6E", // GetSharedRequirements
+	"eWoKNeB6V-k", // CreateSharedResources
+	"jEevBXmagOQ", // ReleaseSharedResources
+	"EO9YQXmJEN8", "IMlj247LdTo", "sjTyYheKTrU", "ArakEpzsZo0", "VGjrQa-WqdU", // GetContextRequirements
+	"2ecEbQaf9VU", // CreateFixedContext
+	"vUk2pWMx3KQ", // CreatePrivateContext
+	"gxv3i+MTEzU", "fccGInHrj8A", // CreateSharedContext
+	"JaLBe0P3jSU", // ReleaseContext
+	"AHalTX9wFZY", // GetPacketSize
+	"RUNLFro+qok", // LegacyDispatch
+	"94iBp3KvIuI", // Dispatch
+	"GHna9-DvnUk", // GetMipmapBias
+	"GJY0MvuTcs8", "LXq+6mIxpCw", "FSGaTQze0UY", // ValidateContext
 }
