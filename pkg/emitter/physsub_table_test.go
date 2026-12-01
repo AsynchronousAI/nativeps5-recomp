@@ -123,3 +123,41 @@ func TestPhyssubTable0119(t *testing.T) {
 		t.Error("profiles/PPSA21567.json does not load the 01.019 physsub table")
 	}
 }
+
+// The texture-name crash guard (1c7e4fd; NULL name on rare level transitions) wraps a 26-byte std::function invoker that
+// 01.019 carries byte-identical (same size and SHA-256 as 01.007, new address): the 01.019 entry must be that same function.
+func TestPhyssubTable0119TexnameGuardIsThe0107Function(t *testing.T) {
+	type fn struct {
+		Name, Addr, Shim, Sha256 string
+		Size                     int
+		Wrap                     bool
+	}
+	load := func(p string) []fn {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var x struct {
+			Funcs []fn `json:"funcs"`
+		}
+		if err := json.Unmarshal(raw, &x); err != nil {
+			t.Fatal(err)
+		}
+		return x.Funcs
+	}
+	pick := func(fs []fn) *fn {
+		for i := range fs {
+			if fs[i].Shim == "nps5_astro_texname_guard" {
+				return &fs[i]
+			}
+		}
+		return nil
+	}
+	old, eu := pick(load("../../profiles/funcrepl/PPSA21564-physsub.json")), pick(load("../../profiles/funcrepl/PPSA21567-physsub.json"))
+	if old == nil || eu == nil {
+		t.Fatalf("texname guard entry missing (01.007 %v, 01.019 %v)", old != nil, eu != nil)
+	}
+	if eu.Sha256 != old.Sha256 || eu.Size != old.Size || !eu.Wrap || eu.Addr == old.Addr || eu.Addr != "0x70081d0" {
+		t.Errorf("01.019 texname guard %+v is not the 01.007 function %+v at its 01.019 address", *eu, *old)
+	}
+}

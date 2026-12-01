@@ -8,6 +8,14 @@
             "sha256": "12fd614b8bc6a72be47eac2835f9cd782e5aeddcde9a6929ddca35e1abcc460b",
             "shim": "nps5_physsub_cloth_step",
             "wrap": true
+        },
+        {
+            "name": "model texture lookup std::function invoker (texture-name guard)",
+            "addr": "0x70081d0",
+            "size": 26,
+            "sha256": "b621fd5a800fd9459521387bae43877bcbab73ab047343124efd0970d4e41bf5",
+            "shim": "nps5_astro_texname_guard",
+            "wrap": true
         }
     ],
     "params": [
