@@ -140,12 +140,13 @@ func Build(o Options) (string, error) {
 	if out, err = filepath.Abs(out); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		return "", err
-	}
-	// an -o folder on exFAT/FAT/NTFS/SMB: the signed bundle goes into an APFS disk image, a stand-in stays here (outimage.go)
+	// an -o folder on exFAT/FAT/NTFS/SMB: the signed bundle goes into an APFS disk image, a stand-in stays here
+	// (outimage.go); planned before the folder is made, so a disconnected drive is named as such
 	plan, err := planOutput(out, t.ID, fileName(t.Name), logf)
 	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
 		return "", err
 	}
 	if o.Jobs < 1 {

@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-//go:embed assets/launcher.c assets/launcher_gui.m assets/outstub.c
+//go:embed assets/launcher.c assets/launcher_gui.m assets/outstub.c assets/imgmount.h
 var assets embed.FS
 
 // Toolkit is where the prebuilt third-party pieces come from.
@@ -247,11 +247,10 @@ func assemble(in bundleInput) (string, error) {
 	defer os.RemoveAll(tmp)
 
 	// Executables: the launcher stub is CFBundleExecutable; the translated title sits next to it.
-	src := filepath.Join(tmp, "launcher.c")
-	b, _ := assets.ReadFile("assets/launcher.c")
-	if err := os.WriteFile(src, b, 0o644); err != nil {
+	if err := writeAssets(tmp, "launcher.c", "imgmount.h"); err != nil {
 		return "", err
 	}
+	src := filepath.Join(tmp, "launcher.c")
 	if err := compile("-O2", "-target", "arm64-apple-macos26.0", src, "-o", filepath.Join(macos, name)); err != nil {
 		return "", err
 	}
@@ -415,11 +414,10 @@ func BuildLauncher(out string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	src := filepath.Join(tmp, "launcher_gui.m")
-	b, _ := assets.ReadFile("assets/launcher_gui.m")
-	if err := os.WriteFile(src, b, 0o644); err != nil {
+	if err := writeAssets(tmp, "launcher_gui.m", "imgmount.h"); err != nil {
 		return "", err
 	}
+	src := filepath.Join(tmp, "launcher_gui.m")
 	if err := compile("-O2", "-fobjc-arc", "-target", "arm64-apple-macos26.0", src, "-framework", "Cocoa", "-o", filepath.Join(app, "Contents", "MacOS", "NPS5 Launcher")); err != nil {
 		return "", err
 	}

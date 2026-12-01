@@ -19,7 +19,8 @@ import (
 // reboot or a replug (the stand-in mounts the image itself). The stand-in needs nothing the drive drops: its Mach-O
 // carries the signature the linker embeds, the bundle itself is not sealed, and exFAT/FAT report every file as
 // executable. An output folder on APFS/HFS+ is untouched. NPS5_HOME_IMAGE=0 turns the image off here too (the bundle
-// is written in place, as before, and codesign will most likely fail on such a drive).
+// is written in place, as before, with a warning: codesign will most likely fail on such a drive). A read-only drive
+// (NTFS without a driver) gets its own error.
 
 // outPlan says where assemble writes the bundle and whether a stand-in goes to the -o folder.
 type outPlan struct {
@@ -33,20 +34,23 @@ type outPlan struct {
 // reused when it sits on the same drive as out). Pure apart from ops.
 func outPlanWith(ops volOps, out, home, id, name string, useImage bool, logf func(string, ...any)) (outPlan, error) {
 	plain := outPlan{Dir: out}
-	if d := driveOf(out); d != "" && !ops.Exists(d) {
+	if d := driveOf(realPath(out)); d != "" && !ops.Exists(d) {
 		return plain, fmt.Errorf("the drive %s of the output folder %s is not connected: connect it, or pass -o a folder on a connected disk", d, out)
 	}
-	fsType := strings.ToLower(ops.FSType(out))
-	if !foreignFS[fsType] {
-		return plain, nil
-	}
 	if !useImage {
-		logf("WARNING: %s is on a drive formatted %s and %s=0: the bundle is written there as is, and codesign will most likely refuse it "+
-			"(AppleDouble \"._*\" files); unset %s or pass -o a folder on the Mac's own disk", out, fsType, homeImageEnv, homeImageEnv)
+		if fs := strings.ToLower(ops.FSType(out)); isForeign(fs) {
+			imageOffWarning(logf, out, fs, name+".app")
+		}
 		return plain, nil
 	}
-	image, vol := imagePaths(out, id)
-	if hi, hv := imagePaths(home, id); hi != image && foreignFS[strings.ToLower(ops.FSType(home))] && ops.SameDrive(home, out) {
+	fsType, err := foreignCheck(ops, out, name+".app", "pass -o a folder on a writable disk")
+	if err != nil || fsType == "" {
+		return plain, err
+	}
+	// real paths: the stand-in finds the image by a path relative to its own (resolved) folder
+	rout, rhome := realPath(out), realPath(home)
+	image, vol := imagePaths(rout, id)
+	if hi, hv := imagePaths(rhome, id); hi != image && isForeign(ops.FSType(rhome)) && ops.SameDrive(rhome, rout) {
 		image, vol = hi, hv // one image per title on a drive: the one the title directory already lives in
 	}
 	mnt, err := ensureImage(ops, image, vol, imageUse{dir: out, fs: fsType, holds: "a signed app", what: "the " + id + " app",
@@ -54,7 +58,7 @@ func outPlanWith(ops volOps, out, home, id, name string, useImage bool, logf fun
 	if err != nil {
 		return plain, err
 	}
-	ref, err := filepath.Rel(out, image)
+	ref, err := filepath.Rel(rout, image)
 	if err != nil {
 		ref = image
 	}
@@ -88,11 +92,10 @@ func writeStub(p outPlan, app, exe string, cc func(args ...string) error) error 
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	src := filepath.Join(tmp, "outstub.c")
-	b, _ := assets.ReadFile("assets/outstub.c")
-	if err := os.WriteFile(src, b, 0o644); err != nil {
+	if err := writeAssets(tmp, "outstub.c", "imgmount.h"); err != nil {
 		return err
 	}
+	src := filepath.Join(tmp, "outstub.c")
 	// linked in the temp folder (APFS) and copied: the linker's signature lives in the Mach-O itself
 	bin := filepath.Join(tmp, "stub")
 	if err := cc("-O2", "-target", "arm64-apple-macos26.0", src, "-o", bin); err != nil {
@@ -135,9 +138,23 @@ func stripAppleDouble(dir string) ([]string, error) {
 
 // launcherOutCheck refuses `nps5 launcher -o` on a drive without Unix metadata (the bundle could not be signed there).
 func launcherOutCheck(ops volOps, out string, useImage bool) error {
-	if fsType := strings.ToLower(ops.FSType(out)); foreignFS[fsType] && useImage {
+	if fsType := strings.ToLower(ops.FSType(out)); isForeign(fsType) && useImage {
 		return fmt.Errorf("%s is on a drive formatted %s, where macOS cannot keep a signed app (AppleDouble \"._*\" files): "+
 			"pass -o a folder on the Mac's own disk (e.g. /Applications or ~/Applications)", out, fsType)
+	}
+	return nil
+}
+
+// writeAssets copies the embedded C sources names (assets/<name>) into dir, for clang.
+func writeAssets(dir string, names ...string) error {
+	for _, n := range names {
+		b, err := assets.ReadFile("assets/" + n)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+			return err
+		}
 	}
 	return nil
 }

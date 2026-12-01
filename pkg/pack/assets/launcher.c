@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 
+#include "imgmount.h"
+
 static void mkdir_p(const char *path) {
   char tmp[2048];
   snprintf(tmp, sizeof tmp, "%s", path);
@@ -62,6 +64,19 @@ int main(int argc, char **argv) {
   const char *nhome = getenv("NPS5_HOME");
   if (nhome && *nhome) snprintf(support, sizeof support, "%s/%s", nhome, id);
   else snprintf(support, sizeof support, "%s/Library/Application Support/nativeps5/%s", getenv("HOME") ? getenv("HOME") : "/tmp", id);
+  // an NPS5_HOME on exFAT/FAT/NTFS/SMB keeps the title directory in <NPS5_HOME>/nps5-<id>.sparsebundle (titleimage.go):
+  // mount it and keep saves, caches and logs inside it, not on the drive itself
+  if (nhome && *nhome && nps5_image_on() && nps5_foreign_fs(nhome)) {
+    char image[2300], mnt[2048], msg[4096];
+    snprintf(image, sizeof image, "%s/nps5-%s.sparsebundle", nhome, id);
+    if (!access(image, F_OK)) {
+      if (nps5_attach(image, mnt, sizeof mnt)) {
+        snprintf(msg, sizeof msg, "Could not mount the disk image %s that holds this game's data. Open it in Finder (or run hdiutil attach on it) and try again.", image);
+        return nps5_fail(76, msg);
+      }
+      snprintf(support, sizeof support, "%s/%s", mnt, id);
+    }
+  }
 
   char logs[2200], run[2200], log[2300], prev[2300];
   snprintf(logs, sizeof logs, "%s/logs", support);

@@ -3,6 +3,7 @@
 package pack
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,19 +18,73 @@ import (
 // list and play. A home on APFS/HFS+ keeps its plain path. NPS5_HOME_IMAGE=0 turns the image off (plain path anyway).
 const homeImageEnv = "NPS5_HOME_IMAGE"
 
-const homeImageSize = "200g"
+// homeImageMax is the size of a new image (sparse: it grows only with what is written), capped at the drive's free
+// space; below homeImageMin free bytes no image is made.
+const (
+	homeImageMax = int64(200) << 30
+	homeImageMin = int64(2) << 30
+)
 
 // foreignFS: file systems (statfs f_fstypename) the title directory must not live on directly.
-var foreignFS = map[string]bool{"exfat": true, "msdos": true, "ntfs": true, "smbfs": true, "webdav": true}
+var foreignFS = map[string]bool{"exfat": true, "msdos": true, "ntfs": true, "smbfs": true, "webdav": true, "nfs": true,
+	"macfuse": true, "osxfuse": true, "osxfusefs": true}
+
+// isForeign: fs (any case) is in foreignFS or a FUSE file system (fusefs_*).
+func isForeign(fs string) bool {
+	fs = strings.ToLower(fs)
+	return foreignFS[fs] || strings.HasPrefix(fs, "fusefs")
+}
 
 // volOps is the outside world of the title-directory choice (tests replace it).
 type volOps interface {
-	FSType(dir string) string            // file system of dir, or of its nearest existing parent; "" = unknown
-	Exists(path string) bool             // path exists
-	MountOf(image string) (string, bool) // mount point of an attached image
-	Create(image, volname string) error  // create the sparse APFS image (and its parent folder)
-	Attach(image string) (string, error) // attach, -> mount point
-	SameDrive(a, b string) bool          // a and b (or their nearest existing parents) are on the same volume
+	FSType(dir string) string                       // file system of dir, or of its nearest existing parent; "" = unknown
+	ReadOnly(dir string) bool                       // the volume of dir (or of its nearest existing parent) is mounted read-only
+	Free(dir string) int64                          // free bytes on that volume, -1 = unknown
+	Exists(path string) bool                        // path exists
+	MountOf(image string) (string, bool)            // mount point of an attached image
+	Create(image, volname string, size int64) error // create the sparse APFS image (and its parent folder)
+	Rename(from, to string) error                   // rename; fails when to exists
+	Remove(path string) error                       // remove a (partial) image
+	Attach(image string) (string, error)            // attach, -> mount point
+	SameDrive(a, b string) bool                     // a and b (or their nearest existing parents) are on the same volume
+}
+
+// realPath is p made absolute with every symlink of its existing part resolved (the image paths nps5 writes into a
+// stand-in and compares with hdiutil info are real paths).
+func realPath(p string) string {
+	a, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	rest := ""
+	for d := a; ; d = filepath.Dir(d) {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if d == filepath.Dir(d) {
+			return a
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+	}
+}
+
+// foreignCheck: "" when dir is not on a foreign file system (keep the plain path); else its file system, or an error
+// for a read-only drive (no image can be made there). what/alt word the error.
+func foreignCheck(ops volOps, dir, what, alt string) (string, error) {
+	fs := strings.ToLower(ops.FSType(dir))
+	if !isForeign(fs) {
+		return "", nil
+	}
+	if ops.ReadOnly(dir) {
+		return "", fmt.Errorf("%s is on a read-only drive (%s; macOS mounts NTFS read-only without an extra driver), so nps5 cannot write %s there. Fix: %s", dir, fs, what, alt)
+	}
+	return fs, nil
+}
+
+// imageOffWarning is the line logged when NPS5_HOME_IMAGE=0 leaves a plain path on a foreign drive.
+func imageOffWarning(logf func(string, ...any), dir, fs, what string) {
+	logf("WARNING: %s is on a drive formatted %s and %s=0: %s is written there as is, and the AppleDouble \"._*\" files macOS adds "+
+		"there will most likely break the build or its codesign; unset %s or use a folder on the Mac's own disk", dir, fs, homeImageEnv, what, homeImageEnv)
 }
 
 func imagePaths(root, id string) (image, volname string) {
@@ -55,11 +110,20 @@ func titleDirWith(ops volOps, root, id string, useImage bool, logf func(string, 
 	if d := driveOf(root); d != "" && !ops.Exists(d) {
 		return "", fmt.Errorf("the drive %s that holds the nps5 home %s is not connected: connect it, or set NPS5_HOME to a folder on a connected disk", d, root)
 	}
-	fs := strings.ToLower(ops.FSType(root))
-	if !useImage || !foreignFS[fs] {
+	if !useImage {
+		if fs := strings.ToLower(ops.FSType(root)); isForeign(fs) {
+			imageOffWarning(logf, root, fs, "the "+id+" build")
+		}
 		return plain, nil
 	}
-	image, vol := imagePaths(root, id)
+	fs, err := foreignCheck(ops, root, "the "+id+" build", "set NPS5_HOME to a folder on a writable disk")
+	if err != nil {
+		return "", err
+	}
+	if fs == "" {
+		return plain, nil
+	}
+	image, vol := imagePaths(realPath(root), id)
 	mnt, err := ensureImage(ops, image, vol, imageUse{dir: root, fs: fs, holds: "a build", what: "the " + id + " build",
 		alt: "set NPS5_HOME to a folder on the Mac's own disk", tail: "the " + id + " build lives there"}, logf)
 	if err != nil {
@@ -82,14 +146,37 @@ func ensureImage(ops volOps, image, vol string, u imageUse, logf func(string, ..
 	}
 	created := false
 	if !ops.Exists(image) {
-		if err := ops.Create(image, vol); err != nil {
+		size, err := imageSize(ops.Free(filepath.Dir(image)))
+		if err != nil {
+			return "", fmt.Errorf("%s is on a drive formatted %s, which cannot hold %s directly, and an APFS disk image for it needs room: %v. "+
+				"Fix: free space on that drive, or %s", u.dir, u.fs, u.holds, err, u.alt)
+		}
+		// created under a temporary name and renamed: a failed or interrupted create leaves no partial image that later
+		// runs would take for a real one, and of two first builds at once one wins the rename and both attach it
+		tmp := filepath.Join(filepath.Dir(image), fmt.Sprintf(".%s.creating-%d.sparsebundle", strings.TrimSuffix(filepath.Base(image), ".sparsebundle"), os.Getpid()))
+		if err := ops.Create(tmp, vol, size); err != nil {
+			_ = ops.Remove(tmp)
 			return "", fmt.Errorf("%s is on a drive formatted %s, which cannot hold %s; creating the APFS disk image %s for it failed: %v. "+
 				"Fix: free space on that drive (the image is sparse, it needs room for what the build writes), or %s", u.dir, u.fs, u.holds, image, err, u.alt)
 		}
-		created = true
+		if err := ops.Rename(tmp, image); err != nil {
+			_ = ops.Remove(tmp)
+			if !ops.Exists(image) {
+				return "", fmt.Errorf("creating the APFS disk image %s failed: %v. Fix: free space on that drive, or %s", image, err, u.alt)
+			}
+			// another nps5 created it meanwhile: use that one
+		} else {
+			created = true
+		}
 	}
 	mnt, err := ops.Attach(image)
 	if err != nil {
+		if m, ok := ops.MountOf(image); ok { // attached meanwhile by another nps5
+			return m, nil
+		}
+		if created { // a new image that cannot be mounted would block every later run
+			_ = ops.Remove(image)
+		}
 		return "", fmt.Errorf("could not mount the APFS disk image %s that holds %s (%v). Fix: open it in Finder or run `hdiutil attach %s`, "+
 			"then try again; or %s", image, u.what, err, image, u.alt)
 	}
@@ -99,6 +186,19 @@ func ensureImage(ops volOps, image, vol string, u imageUse, logf func(string, ..
 	}
 	logf("%s is on a drive formatted %s: %s the APFS disk image %s at %s; %s", u.dir, u.fs, verb, image, mnt, u.tail)
 	return mnt, nil
+}
+
+// imageSize: the size of a new image for a drive with free bytes (-1 = unknown: the maximum).
+func imageSize(free int64) (int64, error) {
+	switch {
+	case free < 0:
+		return homeImageMax, nil
+	case free < homeImageMin:
+		return 0, fmt.Errorf("only %.1f GB free, at least %d GB needed", float64(free)/(1<<30), homeImageMin>>30)
+	case free < homeImageMax:
+		return free &^ (1<<20 - 1), nil
+	}
+	return homeImageMax, nil
 }
 
 // ResolveTitleDir is TitleDir with the APFS image rule above applied (mounting the image when needed).
@@ -169,6 +269,26 @@ func (hostVolOps) FSType(dir string) string {
 	}
 }
 
+func (hostVolOps) ReadOnly(dir string) bool { return volumeReadOnly(existingParent(dir)) }
+
+func (hostVolOps) Free(dir string) int64 {
+	p := existingParent(dir)
+	if fs, _ := volumeInfo(p); fs == "" {
+		return -1
+	}
+	_, free := volumeInfo(p)
+	return free
+}
+
+func (hostVolOps) Rename(from, to string) error {
+	if _, err := os.Stat(to); err == nil {
+		return fmt.Errorf("%s exists", to)
+	}
+	return os.Rename(from, to)
+}
+
+func (hostVolOps) Remove(p string) error { return os.RemoveAll(p) }
+
 func (hostVolOps) SameDrive(a, b string) bool {
 	da, oka := deviceOf(existingParent(a))
 	db, okb := deviceOf(existingParent(b))
@@ -195,24 +315,38 @@ func (hostVolOps) MountOf(image string) (string, bool) {
 	return m, ok
 }
 
-func (hostVolOps) Create(image, volname string) error {
+func (hostVolOps) Create(image, volname string, size int64) error {
 	if err := os.MkdirAll(filepath.Dir(image), 0o755); err != nil {
 		return err
 	}
-	out, err := exec.Command("hdiutil", "create", "-type", "SPARSEBUNDLE", "-fs", "APFS", "-size", homeImageSize, "-volname", volname, image).CombinedOutput()
+	out, err := exec.Command("hdiutil", "create", "-type", "SPARSEBUNDLE", "-fs", "APFS", "-size", fmt.Sprintf("%dm", size>>20), "-volname", volname, image).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("hdiutil create: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
+// Attach: `diskutil image attach --nobrowse` (hdiutil attach is deprecated), else `hdiutil attach -nobrowse` (macOS
+// without the diskutil image verb, or diskutil failed). Both print "<dev>\t<hint>\t<mount point>" lines (stdout only:
+// the deprecation warning goes to stderr).
 func (hostVolOps) Attach(image string) (string, error) {
-	out, err := exec.Command("hdiutil", "attach", "-nobrowse", image).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("hdiutil attach: %v: %s", err, strings.TrimSpace(string(out)))
+	return attachWith(func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).Output() }, image)
+}
+
+func attachWith(run func(string, ...string) ([]byte, error), image string) (string, error) {
+	var errs []string
+	for _, c := range [][]string{{"diskutil", "image", "attach", "--nobrowse", image}, {"hdiutil", "attach", "-nobrowse", image}} {
+		out, err := run(c[0], c[1:]...)
+		if err == nil {
+			if m := parseMountPoint(strings.Split(string(out), "\n")); m != "" {
+				return m, nil
+			}
+			err = fmt.Errorf("no mount point in %q", strings.TrimSpace(string(out)))
+		}
+		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+			err = fmt.Errorf("%v: %s", err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		errs = append(errs, c[0]+" "+c[1]+": "+err.Error())
 	}
-	if m := parseMountPoint(strings.Split(string(out), "\n")); m != "" {
-		return m, nil
-	}
-	return "", fmt.Errorf("hdiutil attach printed no mount point: %s", strings.TrimSpace(string(out)))
+	return "", errors.New(strings.Join(errs, "; "))
 }

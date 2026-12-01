@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // NPS5 Launcher: lists the titles built with `nps5 build` (one title.json per
-// ~/Library/Application Support/nativeps5/<titleId>/) with their icon and a Play button.
+// ~/Library/Application Support/nativeps5/<titleId>/, or $NPS5_HOME/<titleId>/; on an exFAT/FAT/NTFS/SMB home also
+// <titleId>/ inside each nps5-<titleId>.sparsebundle, mounted here) with their icon and a Play button.
 #import <Cocoa/Cocoa.h>
+
+#include "imgmount.h"
 
 @interface AppDel : NSObject <NSApplicationDelegate>
 @property(strong) NSWindow *win;
 @property(strong) NSStackView *list;
+@property(strong) NSMutableDictionary<NSString *, NSString *> *mounts;  // image -> mount point (attached once)
 @end
 
 @implementation AppDel
@@ -23,13 +27,40 @@
 - (void)reload:(id)sender {
   for (NSView *v in [self.list.arrangedSubviews copy]) { [self.list removeArrangedSubview:v]; [v removeFromSuperview]; }
   NSFileManager *fm = [NSFileManager defaultManager];
-  NSArray *ids = [[fm contentsOfDirectoryAtPath:[self root] error:nil] sortedArrayUsingSelector:@selector(compare:)];
-  int n = 0;
-  for (NSString *tid in ids) {
-    NSData *d = [NSData dataWithContentsOfFile:[[[self root] stringByAppendingPathComponent:tid] stringByAppendingPathComponent:@"title.json"]];
+  NSArray *ents = [[fm contentsOfDirectoryAtPath:[self root] error:nil] sortedArrayUsingSelector:@selector(compare:)];
+  // title id -> its record; a title found twice (plain folder and disk image) keeps the newest build
+  NSMutableDictionary<NSString *, NSDictionary *> *recs = [NSMutableDictionary dictionary];
+  void (^take)(NSString *, NSString *) = ^(NSString *tid, NSString *dir) {
+    NSData *d = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"title.json"]];
     NSDictionary *t = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+    if (![t isKindOfClass:[NSDictionary class]] || ![t[@"app"] isKindOfClass:[NSString class]]) return;
+    NSDictionary *old = recs[tid];
+    NSString *ob = old[@"built"], *nb = t[@"built"];
+    if (!old || ([nb isKindOfClass:[NSString class]] && (![ob isKindOfClass:[NSString class]] || [nb compare:ob] == NSOrderedDescending))) recs[tid] = t;
+  };
+  BOOL images = nps5_image_on() && nps5_foreign_fs([self root].fileSystemRepresentation);
+  if (!self.mounts) self.mounts = [NSMutableDictionary dictionary];
+  for (NSString *e in ents) {
+    if ([e hasPrefix:@"nps5-"] && [e hasSuffix:@".sparsebundle"]) {
+      if (!images) continue;
+      NSString *tid = [[e substringFromIndex:5] stringByDeletingPathExtension];
+      NSString *image = [[self root] stringByAppendingPathComponent:e];
+      NSString *mnt = self.mounts[image];
+      if (!mnt || ![fm fileExistsAtPath:mnt]) {
+        char m[2048];
+        if (nps5_attach(image.fileSystemRepresentation, m, sizeof m)) continue;
+        mnt = self.mounts[image] = @(m);
+      }
+      take(tid, [mnt stringByAppendingPathComponent:tid]);
+    } else {
+      take(e, [[self root] stringByAppendingPathComponent:e]);
+    }
+  }
+  int n = 0;
+  for (NSString *tid in [recs.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSDictionary *t = recs[tid];
     NSString *app = t[@"app"];
-    if (![app isKindOfClass:[NSString class]] || ![fm fileExistsAtPath:app]) continue;
+    if (![fm fileExistsAtPath:app]) continue;
     NSImageView *icon = [NSImageView imageViewWithImage:[[NSWorkspace sharedWorkspace] iconForFile:app]];
     [icon.widthAnchor constraintEqualToConstant:48].active = YES;
     [icon.heightAnchor constraintEqualToConstant:48].active = YES;

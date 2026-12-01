@@ -3,6 +3,7 @@
 package pack
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -252,6 +253,13 @@ func TestOutStubLaunch(t *testing.T) {
 	if _, err := exec.LookPath("clang"); err != nil {
 		t.Skip("clang")
 	}
+	// the image next to the stand-in, and the home image of the same drive found by a relative path
+	for _, ref := range []string{"nps5-X.sparsebundle", "../home/nps5-X.sparsebundle"} {
+		t.Run(ref, func(t *testing.T) { stubLaunch(t, ref) })
+	}
+}
+
+func stubLaunch(t *testing.T, ref string) {
 	dir, err := filepath.EvalSymlinks(t.TempDir()) // the stub resolves its own path (/var -> /private/var)
 	if err != nil {
 		t.Fatal(err)
@@ -264,21 +272,25 @@ func TestOutStubLaunch(t *testing.T) {
 	writeTree(t, filepath.Dir(real), "x")
 	_ = os.WriteFile(real, []byte("#!/bin/sh\necho \"$0|$1|$2|$NPS5_PROBE\" > \""+marker+"\"\n"), 0o755)
 	out := filepath.Join(dir, "out")
-	image := filepath.Join(out, "nps5-X.sparsebundle")
+	image := filepath.Join(out, ref)
 	if err := os.MkdirAll(image, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p := outPlan{Dir: mnt, Stub: filepath.Join(out, "My Game.app"), Image: image, Ref: "nps5-X.sparsebundle"}
+	p := outPlan{Dir: mnt, Stub: filepath.Join(out, "My Game.app"), Image: image, Ref: ref}
 	if err := writeStub(p, app, "My Game", compile); err != nil {
 		t.Fatal(err)
 	}
+	attachOut := "printf '/dev/disk9\\tGUID_partition_scheme\\t\\n/dev/disk10s1\\t41504653-0000-11AA-AA11-00306543ECAC\\t%s\\n' \"" + mnt + "\"\n"
+	// the stub joins the folder and ref as given; the fakes check the image they get resolves to the right one
+	check := "[ \"$(cd \"$X\" 2>/dev/null && pwd -P)\" = \"" + image + "\" ] || exit 9\n"
 	hd := filepath.Join(dir, "hdiutil")
-	_ = os.WriteFile(hd, []byte("#!/bin/sh\n[ \"$1 $2 $3\" = \"attach -nobrowse "+image+"\" ] || exit 9\n"+
-		"printf '/dev/disk9\\tGUID_partition_scheme\\t\\n/dev/disk10s1\\t41504653-0000-11AA-AA11-00306543ECAC\\t%s\\n' \""+mnt+"\"\n"), 0o755)
+	_ = os.WriteFile(hd, []byte("#!/bin/sh\n[ \"$1 $2\" = \"attach -nobrowse\" ] || exit 9\nX=$3\n"+check+attachOut), 0o755)
+	du := filepath.Join(dir, "diskutil")
+	_ = os.WriteFile(du, []byte("#!/bin/sh\n[ \"$1 $2 $3\" = \"image attach --nobrowse\" ] || exit 9\nX=$4\n"+check+"touch \""+dir+"/du-used\"\n"+attachOut), 0o755)
 	stub := filepath.Join(p.Stub, "Contents", "MacOS", "My Game")
-	runStub := func(hdiutil string) (int, string) {
+	runStub := func(diskutil, hdiutil string) (int, string) {
 		c := exec.Command(stub, "-a", "b c")
-		c.Env = append(os.Environ(), "NPS5_HDIUTIL="+hdiutil, "NPS5_STUB_NO_ALERT=1", "NPS5_PROBE=kept")
+		c.Env = append(os.Environ(), "NPS5_DISKUTIL="+diskutil, "NPS5_HDIUTIL="+hdiutil, "NPS5_STUB_NO_ALERT=1", "NPS5_PROBE=kept")
 		o, err := c.CombinedOutput()
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode(), string(o)
@@ -288,18 +300,145 @@ func TestOutStubLaunch(t *testing.T) {
 		}
 		return 0, string(o)
 	}
-	if code, o := runStub(hd); code != 0 {
+	missing := filepath.Join(dir, "missing-tool")
+	if code, o := runStub(missing, hd); code != 0 { // no diskutil image verb: hdiutil
 		t.Fatalf("launch: %d %s", code, o)
 	}
 	if b, _ := os.ReadFile(marker); string(b) != real+"|-a|b c|kept\n" {
 		t.Fatalf("real launcher got %q", b)
 	}
-	if code, o := runStub(filepath.Join(dir, "false-hdiutil")); code != 75 || !strings.Contains(o, "Could not mount the disk image "+image) {
-		t.Fatalf("hdiutil failure: %d %s", code, o)
+	_ = os.Remove(marker)
+	if code, o := runStub(du, missing); code != 0 || !fileExists(filepath.Join(dir, "du-used")) || !fileExists(marker) { // diskutil first
+		t.Fatalf("diskutil launch: %d %s", code, o)
+	}
+	if code, o := runStub(missing, missing); code != 75 || !strings.Contains(o, "Could not mount the disk image") {
+		t.Fatalf("mount failure: %d %s", code, o)
 	}
 	_ = os.RemoveAll(image)
-	if code, o := runStub(hd); code != 74 || !strings.Contains(o, "Connect the drive") {
+	if code, o := runStub(missing, hd); code != 74 || !strings.Contains(o, "Connect the drive") {
 		t.Fatalf("image missing: %d %s", code, o)
+	}
+}
+
+// The relative image path of the stand-in comes from real paths: a symlinked -o folder and a relative NPS5_HOME.
+func TestOutPlanResolvesSymlinksAndRelativeHome(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realDrive := filepath.Join(dir, "drive")
+	writeTree(t, realDrive, "apps/.keep", "home/.keep")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(realDrive, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(realDrive)
+	f := newFakeVol()
+	f.fs[realDrive] = "exfat"
+	f.fs[link] = "exfat"
+	f.exists = map[string]bool{}
+	p, err := outPlanWith(f, filepath.Join(link, "apps"), "home", "X", "Game", true, func(string, ...any) {})
+	want := filepath.Join(realDrive, "home", "nps5-X.sparsebundle")
+	if err != nil || p.Image != want || p.Ref != "../home/nps5-X.sparsebundle" || p.Stub != filepath.Join(link, "apps", "Game.app") {
+		t.Fatalf("%+v %v (want image %s)", p, err, want)
+	}
+	if got := filepath.Join(realPath(filepath.Join(link, "apps")), p.Ref); got != want {
+		t.Fatalf("ref resolves to %s", got)
+	}
+}
+
+// list: a title in a plain folder and in an image is listed once (newest build wins); images are not mounted when the
+// image is off or the home is not foreign; same names sort by id.
+func TestListDedupeAndGating(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir()) // image paths are real paths (/var -> /private/var)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mnt := t.TempDir()
+	rec := func(dir, id, name, built string) {
+		b, _ := json.Marshal(Record{Title: Title{ID: id, Name: name}, App: "/x/" + id + "-" + built + ".app", Built: built})
+		writeTree(t, filepath.Join(dir, id), "title.json")
+		if err := os.WriteFile(filepath.Join(dir, id, "title.json"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(root, "A", "Same", "2026-12-01T10:00:00Z")       // old plain build
+	rec(mnt, "A", "Same", "2026-12-01T12:00:00+01:00")   // newer, in the image
+	rec(root, "B", "Same", "2026-11-30T10:00:00Z")       // same name, other id
+	writeTree(t, root, "nps5-A.sparsebundle/Info.plist") // the image file
+	f := newFakeVol()
+	f.fs[root] = "exfat"
+	f.exists = map[string]bool{root + "/nps5-A.sparsebundle": true}
+	f.mounts[root+"/nps5-A.sparsebundle"] = mnt
+	got, err := listWith(f, root, true, func(string, ...any) {})
+	if err != nil || len(got) != 2 || got[0].ID != "A" || got[0].Built != "2026-12-01T12:00:00+01:00" || got[1].ID != "B" {
+		t.Fatalf("dedupe: %+v %v", got, err)
+	}
+	for _, c := range []struct {
+		fs  string
+		use bool
+	}{{"exfat", false}, {"apfs", true}} {
+		f := newFakeVol()
+		f.fs[root] = c.fs
+		got, err := listWith(f, root, c.use, func(string, ...any) {})
+		if err != nil || len(got) != 2 || got[0].Built != "2026-12-01T10:00:00Z" || len(f.attached) != 0 {
+			t.Fatalf("%s/%v: %+v %v attached %v", c.fs, c.use, got, err, f.attached)
+		}
+	}
+}
+
+// The title launcher keeps its data in the home image when NPS5_HOME is on a foreign drive (and in the plain folder
+// otherwise); NPS5 Launcher compiles with the shared header.
+func TestLauncherDataDirInImage(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS launcher")
+	}
+	if _, err := exec.LookPath("clang"); err != nil {
+		t.Skip("clang")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, mnt := filepath.Join(dir, "home"), filepath.Join(dir, "mnt")
+	writeTree(t, home, "nps5-X.sparsebundle/Info.plist")
+	writeTree(t, mnt, ".keep")
+	contents := filepath.Join(dir, "G.app", "Contents")
+	writeTree(t, contents, "Resources/launch.env")
+	_ = os.WriteFile(filepath.Join(contents, "Resources", "launch.env"), []byte("NPS5_TITLE_ID=X\n"), 0o644)
+	marker := filepath.Join(dir, "marker")
+	writeTree(t, contents, "MacOS/nps5-title")
+	_ = os.WriteFile(filepath.Join(contents, "MacOS", "nps5-title"), []byte("#!/bin/sh\necho \"$NPS5_SUPPORT_DIR\" > \""+marker+"\"\n"), 0o755)
+	tmp := t.TempDir()
+	if err := writeAssets(tmp, "launcher.c", "imgmount.h", "launcher_gui.m"); err != nil {
+		t.Fatal(err)
+	}
+	if err := compile("-O2", filepath.Join(tmp, "launcher.c"), "-o", filepath.Join(contents, "MacOS", "G")); err != nil {
+		t.Fatal(err)
+	}
+	if err := compile("-O2", "-fobjc-arc", filepath.Join(tmp, "launcher_gui.m"), "-framework", "Cocoa", "-o", filepath.Join(tmp, "gui")); err != nil {
+		t.Fatal(err)
+	}
+	hd := filepath.Join(dir, "hdiutil")
+	_ = os.WriteFile(hd, []byte("#!/bin/sh\n[ \"$3\" = \""+home+"/nps5-X.sparsebundle\" ] || exit 9\nprintf '/dev/disk10s1\\tApple_APFS\\t%s\\n' \""+mnt+"\"\n"), 0o755)
+	launch := func(extra ...string) string {
+		_ = os.Remove(marker)
+		c := exec.Command(filepath.Join(contents, "MacOS", "G"))
+		c.Env = append(os.Environ(), append([]string{"NPS5_HOME=" + home, "NPS5_DISKUTIL=" + filepath.Join(dir, "none"), "NPS5_HDIUTIL=" + hd, "NPS5_STUB_NO_ALERT=1"}, extra...)...)
+		if o, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v %s", extra, err, o)
+		}
+		b, _ := os.ReadFile(marker)
+		return strings.TrimSpace(string(b))
+	}
+	if got := launch("NPS5_TEST_FOREIGN_FS=1"); got != filepath.Join(mnt, "X") || !fileExists(filepath.Join(mnt, "X", "logs")) {
+		t.Fatalf("foreign home: support %q", got)
+	}
+	if got := launch("NPS5_TEST_FOREIGN_FS=1", "NPS5_HOME_IMAGE=0"); got != filepath.Join(home, "X") {
+		t.Fatalf("image off: support %q", got)
+	}
+	if got := launch(); got != filepath.Join(home, "X") {
+		t.Fatalf("APFS home: support %q", got)
 	}
 }
 

@@ -17,13 +17,56 @@ import (
 const volumes = "/Volumes" + "/"
 
 type fakeVol struct {
-	fs        map[string]string // dir prefix -> fs type
-	exists    map[string]bool
-	mounts    map[string]string // image -> mount point
-	createErr error
-	attachErr error
-	created   []string
-	attached  []string
+	fs            map[string]string // dir prefix -> fs type
+	exists        map[string]bool
+	mounts        map[string]string // image -> mount point
+	createErr     error
+	attachErr     error
+	attachErrOnce bool
+	created       []string
+	attached      []string
+	readOnly      map[string]bool  // dir prefix -> read-only
+	free          int64            // free bytes on every drive; 0 = unknown (-1)
+	sizes         []int64          // sizes passed to Create
+	removed       []string         // paths passed to Remove
+	partial       bool             // a failing Create leaves a partial image behind (as hdiutil can)
+	onCreate      func(tmp string) // runs before a Create returns (tests of two builds at once)
+}
+
+func (f *fakeVol) ReadOnly(dir string) bool {
+	for p, ro := range f.readOnly {
+		if ro && strings.HasPrefix(dir, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeVol) Free(string) int64 {
+	if f.free == 0 {
+		return -1
+	}
+	return f.free
+}
+
+func (f *fakeVol) Rename(from, to string) error {
+	if f.exists[to] {
+		return fmt.Errorf("%s exists", to)
+	}
+	delete(f.exists, from)
+	f.exists[to] = true
+	for i, c := range f.created {
+		if strings.HasPrefix(c, from+"|") {
+			f.created[i] = to + strings.TrimPrefix(c, from)
+		}
+	}
+	return nil
+}
+
+func (f *fakeVol) Remove(p string) error {
+	f.removed = append(f.removed, p)
+	delete(f.exists, p)
+	return nil
 }
 
 func (f *fakeVol) FSType(dir string) string {
@@ -43,9 +86,16 @@ func (f *fakeVol) MountOf(image string) (string, bool) {
 	m, ok := f.mounts[image]
 	return m, ok
 }
-func (f *fakeVol) Create(image, vol string) error {
+func (f *fakeVol) Create(image, vol string, size int64) error {
+	f.sizes = append(f.sizes, size)
 	if f.createErr != nil {
+		if f.partial {
+			f.exists[image] = true
+		}
 		return f.createErr
+	}
+	if f.onCreate != nil {
+		f.onCreate(image)
 	}
 	f.created = append(f.created, image+"|"+vol)
 	f.exists[image] = true
@@ -53,7 +103,11 @@ func (f *fakeVol) Create(image, vol string) error {
 }
 func (f *fakeVol) Attach(image string) (string, error) {
 	if f.attachErr != nil {
-		return "", f.attachErr
+		err := f.attachErr
+		if f.attachErrOnce {
+			f.attachErr = nil
+		}
+		return "", err
 	}
 	f.attached = append(f.attached, image)
 	m := volumes + strings.TrimSuffix(filepath.Base(image), ".sparsebundle")
@@ -112,19 +166,169 @@ func TestTitleDirExFATCreatesMountsReuses(t *testing.T) {
 }
 
 func TestTitleDirOtherForeignFS(t *testing.T) {
-	for _, fs := range []string{"msdos", "ntfs", "ExFAT"} {
+	for _, fs := range []string{"msdos", "ntfs", "ExFAT", "smbfs", "webdav", "nfs", "macfuse", "osxfuse", "osxfusefs", "fusefs_ext4"} {
 		f := newFakeVol()
 		f.fs[volumes+"T5"] = fs
 		if d, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || d != volumes+"nps5-X/X" {
 			t.Errorf("%s: %q %v", fs, d, err)
 		}
 	}
+	for _, fs := range []string{"apfs", "hfs", ""} {
+		f := newFakeVol()
+		f.fs[volumes+"T5"] = fs
+		if d, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || d != volumes+"T5/h/X" || len(f.created) != 0 {
+			t.Errorf("%s: %q %v", fs, d, err)
+		}
+	}
 }
 
+// A read-only drive (NTFS without a driver) gets its own error and no image attempt.
+func TestTitleDirReadOnlyDrive(t *testing.T) {
+	f := newFakeVol()
+	f.fs[volumes+"T5"] = "ntfs"
+	f.readOnly = map[string]bool{volumes + "T5": true}
+	_, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {})
+	if err == nil || !strings.Contains(err.Error(), "read-only drive (ntfs") || len(f.sizes) != 0 {
+		t.Fatalf("want a read-only error, got %v (creates %v)", err, f.sizes)
+	}
+	if _, err := outPlanWith(f, volumes+"T5/apps", apfsHome, "X", "Game", true, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("-o: %v", err)
+	}
+}
+
+// NPS5_HOME_IMAGE=0 on a foreign home: plain path, and the same warning line as for -o.
 func TestTitleDirImageOff(t *testing.T) {
 	f := newFakeVol()
-	if d, err := titleDirWith(f, volumes+"T5/h", "X", false, func(string, ...any) {}); err != nil || d != volumes+"T5/h/X" || len(f.created) != 0 {
+	var logs []string
+	if d, err := titleDirWith(f, volumes+"T5/h", "X", false, logInto(&logs)); err != nil || d != volumes+"T5/h/X" || len(f.created) != 0 {
 		t.Fatalf("%q %v %v", d, err, f.created)
+	}
+	if len(logs) != 1 || !strings.HasPrefix(logs[0], "WARNING: "+volumes+"T5/h is on a drive formatted exfat and NPS5_HOME_IMAGE=0: the X build is written there as is") {
+		t.Fatalf("want one warning line, got %v", logs)
+	}
+	logs = nil
+	if _, err := titleDirWith(f, "/Users/user/h", "X", false, logInto(&logs)); err != nil || len(logs) != 0 {
+		t.Fatalf("APFS home, image off: %v %v", err, logs)
+	}
+}
+
+// A failed create leaves no partial image (it is made under a temporary name and removed); the next run creates again.
+func TestImagePartialCreateRemoved(t *testing.T) {
+	f := newFakeVol()
+	f.createErr, f.partial = errors.New("disk full"), true
+	img := volumes + "T5/h/nps5-X.sparsebundle"
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("create failure: %v", err)
+	}
+	if len(f.removed) != 1 || !strings.Contains(f.removed[0], ".nps5-X.creating-") || f.exists[f.removed[0]] || f.exists[img] {
+		t.Fatalf("partial image left: removed %v exists %v", f.removed, f.exists)
+	}
+	f.createErr = nil
+	if d, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || d != volumes+"nps5-X/X" || len(f.sizes) != 2 {
+		t.Fatalf("second run: %q %v, creates %d", d, err, len(f.sizes))
+	}
+	// a new image that cannot be mounted is removed too (it would block every later run); an old one is kept
+	f = newFakeVol()
+	f.attachErr, f.attachErrOnce = errors.New("no mount"), true
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err == nil || f.exists[img] || len(f.removed) != 1 || f.removed[0] != img {
+		t.Fatalf("attach after create: %v exists %v removed %v", err, f.exists[img], f.removed)
+	}
+	if d, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || d != volumes+"nps5-X/X" || len(f.sizes) != 2 {
+		t.Fatalf("retry: %q %v creates %d", d, err, len(f.sizes))
+	}
+	delete(f.mounts, img)
+	f.attachErr = errors.New("busy")
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err == nil || !f.exists[img] {
+		t.Fatalf("an existing image must survive an attach failure: %v %v", err, f.exists[img])
+	}
+}
+
+// Two first builds at once: the one that loses the rename uses the other's image; an attach that fails because the
+// other one attached it meanwhile uses that mount.
+func TestImageConcurrentCreate(t *testing.T) {
+	f := newFakeVol()
+	img := volumes + "T5/h/nps5-X.sparsebundle"
+	f.onCreate = func(string) { f.exists[img] = true } // the other nps5 finishes first
+	var logs []string
+	d, err := titleDirWith(f, volumes+"T5/h", "X", true, logInto(&logs))
+	if err != nil || d != volumes+"nps5-X/X" || len(f.removed) != 1 || !strings.Contains(f.removed[0], ".creating-") || !f.exists[img] {
+		t.Fatalf("lost race: %q %v removed %v", d, err, f.removed)
+	}
+	if len(logs) != 1 || strings.Contains(logs[0], "created") {
+		t.Fatalf("the loser did not create the image: %v", logs)
+	}
+	f = newFakeVol()
+	f.exists[img] = true
+	f.attachErr = errors.New("resource busy")
+	f.onCreate = nil
+	f.mounts[img] = volumes + "nps5-X" // ... but MountOf sees it attached by the other run on the second look
+	calls := 0
+	g := &mountAfter{fakeVol: f, after: 1, calls: &calls}
+	if d, err := titleDirWith(g, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || d != volumes+"nps5-X/X" {
+		t.Fatalf("attached meanwhile: %q %v", d, err)
+	}
+}
+
+// mountAfter hides the mount for the first `after` MountOf calls.
+type mountAfter struct {
+	*fakeVol
+	after int
+	calls *int
+}
+
+func (m *mountAfter) MountOf(image string) (string, bool) {
+	*m.calls++
+	if *m.calls <= m.after {
+		return "", false
+	}
+	return m.fakeVol.MountOf(image)
+}
+
+// The image is sized to the drive's free space (at most 200 GB) and refused below 2 GB free.
+func TestImageSizeFromFreeSpace(t *testing.T) {
+	for _, c := range []struct {
+		free, want int64
+		bad        bool
+	}{{-1, 200 << 30, false}, {500 << 30, 200 << 30, false}, {50<<30 + 12345, 50 << 30, false}, {1 << 30, 0, true}} {
+		got, err := imageSize(c.free)
+		if (err != nil) != c.bad || got != c.want {
+			t.Errorf("free %d: %d %v", c.free, got, err)
+		}
+	}
+	f := newFakeVol()
+	f.free = 30 << 30
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || len(f.sizes) != 1 || f.sizes[0] != 30<<30 {
+		t.Fatalf("capped: %v %v", err, f.sizes)
+	}
+	f = newFakeVol()
+	f.free = 1 << 29
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "at least 2 GB") || len(f.sizes) != 0 {
+		t.Fatalf("too little room: %v %v", err, f.sizes)
+	}
+}
+
+// diskutil image attach first; hdiutil attach when diskutil fails; both errors named when both fail.
+func TestAttachFallback(t *testing.T) {
+	line := []byte("/dev/disk12s1\tApple_APFS_Volume    \t" + volumes + "nps5-X\n")
+	var used []string
+	run := func(ok map[string]bool) func(string, ...string) ([]byte, error) {
+		return func(name string, args ...string) ([]byte, error) {
+			used = append(used, name+" "+strings.Join(args, " "))
+			if ok[name] {
+				return line, nil
+			}
+			return nil, errors.New(name + " failed")
+		}
+	}
+	if m, err := attachWith(run(map[string]bool{"diskutil": true, "hdiutil": true}), "/i.sparsebundle"); err != nil || m != volumes+"nps5-X" || len(used) != 1 || used[0] != "diskutil image attach --nobrowse /i.sparsebundle" {
+		t.Fatalf("diskutil: %q %v %v", m, err, used)
+	}
+	used = nil
+	if m, err := attachWith(run(map[string]bool{"hdiutil": true}), "/i.sparsebundle"); err != nil || m != volumes+"nps5-X" || len(used) != 2 || used[1] != "hdiutil attach -nobrowse /i.sparsebundle" {
+		t.Fatalf("fallback: %q %v %v", m, err, used)
+	}
+	if _, err := attachWith(run(nil), "/i.sparsebundle"); err == nil || !strings.Contains(err.Error(), "diskutil failed") || !strings.Contains(err.Error(), "hdiutil failed") {
+		t.Fatalf("both fail: %v", err)
 	}
 }
 

@@ -27,6 +27,12 @@ func cstr(b []int8) string {
 }
 
 // volumeInfo returns the file system type name and the free bytes of the volume holding dir.
+// volumeReadOnly: the volume holding p is mounted read-only (MNT_RDONLY).
+func volumeReadOnly(p string) bool {
+	var st syscall.Statfs_t
+	return syscall.Statfs(p, &st) == nil && st.Flags&0x1 != 0 // MNT_RDONLY
+}
+
 // deviceOf is the device number of the volume holding p.
 func deviceOf(p string) (uint64, bool) {
 	var st syscall.Stat_t
