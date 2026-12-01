@@ -10,5 +10,8 @@
             "profiles/funcrepl/PPSA21567-physsub.json"
         ]
     },
-    "env": {}
+    "env": {
+        "NPS5_PHYS_SUBSTEP_WORLD_CLAMP": "1",
+        "NPS5_PHYS_DTCLAMP_OBJ": "all"
+    }
 }

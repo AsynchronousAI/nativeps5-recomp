@@ -275,8 +275,9 @@ func TestSpartaCronosProfilesTranslate(t *testing.T) {
 }
 
 // TestAstroEUProfileGeneric: the ASTRO BOT EU build (PPSA21567, 01.019 from the USER's package) is a different eboot from
-// PPSA21564 01.007, so its profile carries only the title-generic translate argument: none of the 01.007 address-keyed
-// inputs (patch sites, physsub function replacements, tier-1 seeds) and none of the physsub switches that drive them.
+// PPSA21564 01.007, so its profile carries none of the 01.007 address-keyed inputs (patch sites, physsub function
+// replacements, tier-1 seeds): only its own 01.019 files. Its physsub switches are exactly the 01.007 profile's (the
+// 01.019 table binds the same shims at the 01.019 addresses), never a switch 01.007 does not ship.
 func TestAstroEUProfileGeneric(t *testing.T) {
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -311,9 +312,18 @@ func TestAstroEUProfileGeneric(t *testing.T) {
 	if !found {
 		t.Errorf("PPSA21567 translate args %v lack -allow-unsupported", args)
 	}
-	for k := range p.Env {
-		if strings.HasPrefix(k, "NPS5_PHYS_") {
-			t.Errorf("PPSA21567 env sets %s (physsub tables are 01.007-only)", k)
+	old, _, err := LoadProfile("", "PPSA21564", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range p.Env {
+		if strings.HasPrefix(k, "NPS5_PHYS_") && old.Env[k] != v {
+			t.Errorf("PPSA21567 env sets %s=%s, the 01.007 profile has %q", k, v, old.Env[k])
+		}
+	}
+	for k, v := range old.Env {
+		if strings.HasPrefix(k, "NPS5_PHYS_") && p.Env[k] != v {
+			t.Errorf("PPSA21567 env lacks the 01.007 physsub switch %s=%s", k, v)
 		}
 	}
 }

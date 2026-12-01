@@ -16,12 +16,156 @@
             "sha256": "b621fd5a800fd9459521387bae43877bcbab73ab047343124efd0970d4e41bf5",
             "shim": "nps5_astro_texname_guard",
             "wrap": true
+        },
+        {
+            "name": "PhysicsWorldImplHavok::Step",
+            "addr": "0xa32d50",
+            "size": 7237,
+            "sha256": "a25b79520ef60c0ab45721ca68330e80ae49b82af954e43f8a88fe5a3a307f9e",
+            "shim": "nps5_physsub_world_step",
+            "wrap": true
+        },
+        {
+            "name": "JungleBridge::Step",
+            "addr": "0x5a999a0",
+            "size": 2105,
+            "sha256": "9fca9e678b610d0fa70e4ac0481da35d4da6d8bee6eefc753b526eb39212571f",
+            "shim": "nps5_physsub_spring_step_a",
+            "wrap": true
+        },
+        {
+            "name": "SuspentionBridge::Step",
+            "addr": "0x4da7500",
+            "size": 2364,
+            "sha256": "2649438f8e00bad1050bbe1ec40f17165d5bf8a2b700f466503b01a27d1cda7d",
+            "shim": "nps5_physsub_spring_step_b",
+            "wrap": true
+        },
+        {
+            "name": "PhysicsWorldImplHavok attaching update",
+            "addr": "0xa0c3a0",
+            "size": 10576,
+            "sha256": "7ccf8dfb1790ae8ef3dd70581ebd5c8c7d5c464d495dc4d83fc822b03f1a3741",
+            "shim": "nps5_physsub_attach_step",
+            "wrap": true
+        },
+        {
+            "name": "PhysicsWorldImplHavok simulation (one hknp world step)",
+            "addr": "0xa32240",
+            "size": 2804,
+            "sha256": "b844bf2943759614e79d31029adc69b8d67368105b082de6a14d04df82d12f56",
+            "shim": "nps5_physsub_sim_step",
+            "wrap": true
+        },
+        {
+            "name": "HavokParticlesColliderManager collide (particle step)",
+            "addr": "0xa98720",
+            "size": 800,
+            "sha256": "4ef799db66d2061a206e9e50f11320dd1c58a26eb1ec99ce3617ae5254116bd5",
+            "shim": "nps5_physsub_pcollide_step",
+            "wrap": true
+        },
+        {
+            "name": "BigLeafPlant::Update",
+            "addr": "0x5364620",
+            "size": 5069,
+            "sha256": "c89f3e917d9b44e141097cdf4643addbe2572283ec966c6b95ca26d9457dbdd5",
+            "shim": "nps5_physsub_dtclamp_0",
+            "wrap": true
+        },
+        {
+            "name": "SpringBone::Step",
+            "addr": "0x222d280",
+            "size": 7918,
+            "sha256": "2d5a6e2cba367d04e6c17127a106097db15fd4f2a77c558371a327aed548d89e",
+            "shim": "nps5_physsub_dtclamp_1",
+            "wrap": true
+        },
+        {
+            "name": "ApRope::Step",
+            "addr": "0x10f9420",
+            "size": 5865,
+            "sha256": "d42fb7d81acd9ac941c0b66733a4dcd6b5516e90b7f133dbc8ec8bd747808e49",
+            "shim": "nps5_physsub_dtclamp_2",
+            "wrap": true
+        },
+        {
+            "name": "ApRopeB::Step",
+            "addr": "0x10fc110",
+            "size": 7403,
+            "sha256": "b8d50da664d6611697383e46deb0efdc06844bb82f84ea2547ace86b4bd96a69",
+            "shim": "nps5_physsub_dtclamp_3",
+            "wrap": true
+        },
+        {
+            "name": "ApSoftBody::Step",
+            "addr": "0x110d070",
+            "size": 14003,
+            "sha256": "7184e912c22f6d6a2f65dcd3f3a6c6e8bca1c83d89c0972276113590301a134a",
+            "shim": "nps5_physsub_dtclamp_4",
+            "wrap": true
+        },
+        {
+            "name": "ApSoftBodyBall::Step",
+            "addr": "0x1102250",
+            "size": 7385,
+            "sha256": "e7fb026f912a453aa5afcc57e0abf5794af514fbf35d5d29396dd52d24b3fc65",
+            "shim": "nps5_physsub_dtclamp_5",
+            "wrap": true
         }
     ],
     "params": [
         {
             "key": "physsub.cloth.skip_flag",
             "value": "0x195"
+        },
+        {
+            "key": "physsub.spring.a.nodes",
+            "value": "0x5e0"
+        },
+        {
+            "key": "physsub.spring.b.nodes",
+            "value": "0x908"
+        },
+        {
+            "key": "physsub.spring.stride",
+            "value": "0xc0"
+        },
+        {
+            "key": "physsub.spring.pos",
+            "value": "0x10"
+        },
+        {
+            "key": "physsub.spring.vel",
+            "value": "0x70"
+        },
+        {
+            "key": "physsub.spring.fixed",
+            "value": "0x4"
+        },
+        {
+            "key": "physsub.world.stepdt",
+            "value": "0x240"
+        },
+        {
+            "key": "physsub.world.lock_obj",
+            "value": "0x8"
+        },
+        {
+            "key": "physsub.world.lock_field",
+            "value": "0x690"
+        },
+        {
+            "key": "physsub.world.lock_var",
+            "value": "0x8"
+        },
+        {
+            "key": "physsub.world.engine",
+            "value": "0x30"
+        },
+        {
+            "key": "physsub.engine.solver_dt",
+            "value": "0x560"
         }
     ]
 }

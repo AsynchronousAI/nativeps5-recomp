@@ -100,7 +100,11 @@ func TestPhyssubTable0119(t *testing.T) {
 		if oldAddr[f.Addr] || len(f.Sha256) != 64 || f.Size <= 0 || !f.Wrap {
 			t.Errorf("01.019 entry %+v: 01.007 address, no identity or not a wrap", f)
 		}
-		if !regexp.MustCompile(`void ` + f.Shim + `\(GuestContext \*ctx\)`).Match(src) {
+		def := `void ` + f.Shim + `\(GuestContext \*ctx\)`
+		if m := regexp.MustCompile(`^nps5_physsub_dtclamp_(\d+)$`).FindStringSubmatch(f.Shim); m != nil {
+			def = `PS_DC_SHIM\(` + m[1] + `\)` // the dt clamp slots are defined through this macro
+		}
+		if !regexp.MustCompile(def).Match(src) {
 			t.Errorf("shim %s is not defined in nps5_physsub.c", f.Shim)
 		}
 		cloth = cloth || (f.Shim == "nps5_physsub_cloth_step" && f.Addr == "0x10e08b0")
@@ -159,5 +163,115 @@ func TestPhyssubTable0119TexnameGuardIsThe0107Function(t *testing.T) {
 	}
 	if eu.Sha256 != old.Sha256 || eu.Size != old.Size || !eu.Wrap || eu.Addr == old.Addr || eu.Addr != "0x70081d0" {
 		t.Errorf("01.019 texname guard %+v is not the 01.007 function %+v at its 01.019 address", *eu, *old)
+	}
+}
+
+// The 01.019 physics wraps (re-found in the 01.019 executable by instruction shape + call graph, two confirmations per function; none is at a
+// 01.007 address). Every physics shim the 01.007 table binds has a 01.019 entry on the same shim, so the same switches drive both builds.
+// Struct offsets that moved in 01.019 are pinned here: the world lock field (0x608 -> 0x690: `mov esi, 0x690; add rsi, [world+8]` in the world
+// step and in its caller) and the SuspentionBridge node vector (0x988 -> 0x908). The inner-split params (physsub.inner.*) are left out on
+// purpose: the 01.019 world step calls one more function after the second simulation and after the particle collide, which the inner drain does
+// not model, so NPS5_PHYS_SUBSTEP_INNER=1 must fall back to the whole-step split there (the runtime does that when a param is missing).
+func TestPhyssubTable0119Physics(t *testing.T) {
+	type tab struct {
+		Funcs []struct {
+			Name, Addr, Shim, Sha256 string
+			Size                     int
+			Wrap                     bool
+		} `json:"funcs"`
+		Params []struct{ Key, Value string } `json:"params"`
+	}
+	load := func(p string) tab {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var x tab
+		if err := json.Unmarshal(raw, &x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	old, eu := load("../../profiles/funcrepl/PPSA21564-physsub.json"), load("../../profiles/funcrepl/PPSA21567-physsub.json")
+	want := map[string]string{
+		"nps5_physsub_world_step":    "0xa32d50",
+		"nps5_physsub_attach_step":   "0xa0c3a0",
+		"nps5_physsub_sim_step":      "0xa32240",
+		"nps5_physsub_pcollide_step": "0xa98720",
+		"nps5_physsub_spring_step_a": "0x5a999a0",
+		"nps5_physsub_spring_step_b": "0x4da7500",
+		"nps5_physsub_dtclamp_0":     "0x5364620",
+		"nps5_physsub_dtclamp_1":     "0x222d280",
+		"nps5_physsub_dtclamp_2":     "0x10f9420",
+		"nps5_physsub_dtclamp_3":     "0x10fc110",
+		"nps5_physsub_dtclamp_4":     "0x110d070",
+		"nps5_physsub_dtclamp_5":     "0x1102250",
+	}
+	euBy, addrs := map[string]string{}, map[string]bool{}
+	for _, f := range eu.Funcs {
+		if addrs[f.Addr] {
+			t.Errorf("01.019 address %s wrapped twice", f.Addr)
+		}
+		addrs[f.Addr] = true
+		if _, dup := euBy[f.Shim]; dup {
+			t.Errorf("01.019 shim %s bound twice", f.Shim)
+		}
+		euBy[f.Shim] = f.Addr
+	}
+	for shim, addr := range want {
+		if euBy[shim] != addr {
+			t.Errorf("01.019 %s at %q, want %s", shim, euBy[shim], addr)
+		}
+	}
+	// same switches as 01.007: every physsub shim of the 01.007 table is bound in the 01.019 table too
+	for _, f := range old.Funcs {
+		if regexp.MustCompile(`^nps5_physsub_`).MatchString(f.Shim) && euBy[f.Shim] == "" {
+			t.Errorf("01.007 binds %s (%s) but the 01.019 table has no entry for it", f.Shim, f.Name)
+		}
+	}
+	par := map[string]string{}
+	for _, p := range eu.Params {
+		if _, dup := par[p.Key]; dup {
+			t.Errorf("01.019 param %s listed twice", p.Key)
+		}
+		par[p.Key] = p.Value
+	}
+	for k, v := range map[string]string{
+		"physsub.cloth.skip_flag": "0x195", "physsub.spring.a.nodes": "0x5e0", "physsub.spring.b.nodes": "0x908",
+		"physsub.spring.stride": "0xc0", "physsub.spring.pos": "0x10", "physsub.spring.vel": "0x70", "physsub.spring.fixed": "0x4",
+		"physsub.world.stepdt": "0x240", "physsub.world.lock_obj": "0x8", "physsub.world.lock_field": "0x690",
+		"physsub.world.lock_var": "0x8", "physsub.world.engine": "0x30", "physsub.engine.solver_dt": "0x560",
+	} {
+		if par[k] != v {
+			t.Errorf("01.019 param %s = %q, want %s", k, par[k], v)
+		}
+	}
+	oldPar := map[string]string{}
+	for _, p := range old.Params {
+		oldPar[p.Key] = p.Value
+	}
+	for k := range par {
+		if regexp.MustCompile(`^physsub\.inner\.`).MatchString(k) {
+			t.Errorf("01.019 param %s: the inner split is not verified on 01.019 (extra call in its world step)", k)
+		}
+		if _, ok := oldPar[k]; !ok {
+			t.Errorf("01.019 param %s has no 01.007 counterpart", k)
+		}
+	}
+	// the profile turns the same two switches on as 01.007, and the dt clamp it selects has its wraps
+	for _, id := range []string{"PPSA21564", "PPSA21567"} {
+		raw, err := os.ReadFile("../../profiles/" + id + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Env map[string]string `json:"env"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Env["NPS5_PHYS_SUBSTEP_WORLD_CLAMP"] != "1" || p.Env["NPS5_PHYS_DTCLAMP_OBJ"] != "all" {
+			t.Errorf("%s env %v: want NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1 and NPS5_PHYS_DTCLAMP_OBJ=all", id, p.Env)
+		}
 	}
 }
