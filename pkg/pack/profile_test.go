@@ -296,10 +296,16 @@ func TestAstroEUProfileGeneric(t *testing.T) {
 		if a == "-allow-unsupported" {
 			found = true
 		}
-		for _, bad := range []string{"-hle-replace", "-seeds-from", "PPSA21564"} {
+		for _, bad := range []string{"-seeds-from", "PPSA21564"} {
 			if strings.Contains(a, bad) {
 				t.Errorf("PPSA21567 translate arg %q carries a 01.007 address-keyed input (%s)", a, bad)
 			}
+		}
+	}
+	// Address-keyed inputs are allowed only as the 01.019 build's own files (patch profile, physsub table).
+	for i, a := range args {
+		if (a == "-hle-replace" || a == "-patches") && (i+1 >= len(args) || !strings.Contains(args[i+1], "PPSA21567")) {
+			t.Errorf("PPSA21567 %s is not followed by a PPSA21567 (01.019) file: %v", a, args)
 		}
 	}
 	if !found {
