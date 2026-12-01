@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // volumes is the macOS external-drive prefix (spelled so that the repository's personal-path check sees no drive name)
@@ -31,6 +32,8 @@ type fakeVol struct {
 	removed       []string         // paths passed to Remove
 	partial       bool             // a failing Create leaves a partial image behind (as hdiutil can)
 	onCreate      func(tmp string) // runs before a Create returns (tests of two builds at once)
+	temps         []tempImage      // temporaries left in the image folders
+	alive         map[int]bool     // live process ids
 }
 
 func (f *fakeVol) ReadOnly(dir string) bool {
@@ -41,6 +44,18 @@ func (f *fakeVol) ReadOnly(dir string) bool {
 	}
 	return false
 }
+
+func (f *fakeVol) Temps(dir, base string) []tempImage {
+	var out []tempImage
+	for _, t := range f.temps {
+		if filepath.Dir(t.Path) == dir && parseTempPID(filepath.Base(t.Path), base) > 0 && f.exists[t.Path] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (f *fakeVol) Alive(pid int) bool { return f.alive[pid] }
 
 func (f *fakeVol) Free(string) int64 {
 	if f.free == 0 {
@@ -284,26 +299,75 @@ func (m *mountAfter) MountOf(image string) (string, bool) {
 	return m.fakeVol.MountOf(image)
 }
 
-// The image is sized to the drive's free space (at most 200 GB) and refused below 2 GB free.
-func TestImageSizeFromFreeSpace(t *testing.T) {
-	for _, c := range []struct {
-		free, want int64
-		bad        bool
-	}{{-1, 200 << 30, false}, {500 << 30, 200 << 30, false}, {50<<30 + 12345, 50 << 30, false}, {1 << 30, 0, true}} {
-		got, err := imageSize(c.free)
-		if (err != nil) != c.bad || got != c.want {
-			t.Errorf("free %d: %d %v", c.free, got, err)
-		}
-	}
+// Every image is 200 GB sparse; each build checks the drive's free space (2 GB at least) again, so room freed later counts.
+func TestImageFreeSpaceCheckedPerBuild(t *testing.T) {
 	f := newFakeVol()
-	f.free = 30 << 30
-	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || len(f.sizes) != 1 || f.sizes[0] != 30<<30 {
-		t.Fatalf("capped: %v %v", err, f.sizes)
-	}
-	f = newFakeVol()
 	f.free = 1 << 29
 	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "at least 2 GB") || len(f.sizes) != 0 {
 		t.Fatalf("too little room: %v %v", err, f.sizes)
+	}
+	f.free = 30 << 30 // the user freed space
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err != nil || len(f.sizes) != 1 || f.sizes[0] != 200<<30 {
+		t.Fatalf("after freeing: %v %v", err, f.sizes)
+	}
+	f.free = 1 << 29 // full again: the next build (image mounted) is refused, list is not
+	if _, err := titleDirWith(f, volumes+"T5/h", "X", true, func(string, ...any) {}); err == nil {
+		t.Fatal("a build on a full drive must be refused")
+	}
+	if d, err := titleDirRoom(f, volumes+"T5/h", "X", true, false, func(string, ...any) {}); err != nil || d != volumes+"nps5-X/X" {
+		t.Fatalf("list on a full drive: %q %v", d, err)
+	}
+	f.free = 0 // unknown
+	if _, err := outPlanWith(f, volumes+"T5/apps", apfsHome, "X", "Game", true, func(string, ...any) {}); err != nil {
+		t.Fatalf("unknown free space: %v", err)
+	}
+}
+
+// Temporaries of a killed create (older than an hour, creator gone) are removed before a create; a live or recent one
+// (another nps5 creating right now) is kept.
+func TestImageStaleTempsRemoved(t *testing.T) {
+	f := newFakeVol()
+	h := volumes + "T5/h"
+	old, now := time.Now().Add(-2*time.Hour), time.Now()
+	f.temps = []tempImage{
+		{Path: h + "/.nps5-X.creating-111.sparsebundle", PID: 111, Mod: old}, // stale: removed
+		{Path: h + "/.nps5-X.creating-222.sparsebundle", PID: 222, Mod: old}, // creator alive: kept
+		{Path: h + "/.nps5-X.creating-333.sparsebundle", PID: 333, Mod: now}, // recent: kept
+		{Path: h + "/.nps5-Y.creating-444.sparsebundle", PID: 444, Mod: old}, // other title: not listed for X
+	}
+	for _, tm := range f.temps {
+		f.exists[tm.Path] = true
+	}
+	f.alive = map[int]bool{222: true}
+	if _, err := titleDirWith(f, h, "X", true, func(string, ...any) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.removed) != 1 || f.removed[0] != h+"/.nps5-X.creating-111.sparsebundle" {
+		t.Fatalf("removed %v", f.removed)
+	}
+	for _, c := range []struct {
+		name string
+		pid  int
+	}{{".nps5-X.creating-12.sparsebundle", 12}, {"nps5-X.sparsebundle", -1}, {".nps5-X.creating-x.sparsebundle", -1}, {".nps5-XY.creating-5.sparsebundle", -1}} {
+		if got := parseTempPID(c.name, "nps5-X.sparsebundle"); got != c.pid {
+			t.Errorf("%s: %d", c.name, got)
+		}
+	}
+	if tempName(h+"/nps5-X.sparsebundle", 77) != h+"/.nps5-X.creating-77.sparsebundle" {
+		t.Error(tempName(h+"/nps5-X.sparsebundle", 77))
+	}
+}
+
+// The host op lists real temporaries and sees this process as alive.
+func TestHostTempsAndAlive(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, ".nps5-X.creating-5.sparsebundle/x", "nps5-X.sparsebundle/x", ".nps5-X.creating-x.sparsebundle/x")
+	got := hostVolOps{}.Temps(dir, "nps5-X.sparsebundle")
+	if len(got) != 1 || got[0].PID != 5 || got[0].Path != filepath.Join(dir, ".nps5-X.creating-5.sparsebundle") {
+		t.Fatalf("%+v", got)
+	}
+	if runtime.GOOS == "darwin" && !(hostVolOps{}).Alive(os.Getpid()) {
+		t.Fatal("this process is alive")
 	}
 }
 

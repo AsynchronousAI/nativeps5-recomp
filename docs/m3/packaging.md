@@ -67,8 +67,10 @@ and the bundle signature. A `$NPS5_HOME` on such a drive keeps each title direct
 sparse, mounted on demand). An `-o` folder on such a drive gets the signed bundle inside an APFS image (the title's home image when
 the home is on the same drive, else `<out>/nps5-<id>.sparsebundle`) and a stand-in `<out>/<Name>.app` whose executable mounts the image
 and execs the real launcher, so a double click, `open` and `nps5 play` work also after a replug. A launched title whose `NPS5_HOME` is
-on such a drive keeps its saves, caches and logs inside the home image, and NPS5 Launcher lists the titles in the images. New images
-are sized to the drive's free space (at most 200 GB, at least 2 GB free), mounted with `diskutil image attach` (else `hdiutil attach`);
+on such a drive keeps its saves, caches and logs inside the home image (the build writes that home into `launch.env` as
+`NPS5_IMAGE_HOME`, since Finder and `open` drop `NPS5_HOME`), and NPS5 Launcher lists the titles in the images (mounted in the
+background; Reload retries a failed mount). Images are 200 GB sparse; each build needs 2 GB free on the drive. They are mounted with
+`diskutil image attach` (else `hdiutil attach`, else found in `hdiutil info`); temporaries of a killed create are removed after an hour;
 a read-only drive (NTFS) gets its own error. `NPS5_HOME_IMAGE=0` turns all of it off (with a warning line). `nps5 launcher -o`
 refuses such a folder.
 

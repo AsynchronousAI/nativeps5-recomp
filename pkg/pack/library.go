@@ -55,7 +55,7 @@ func listWith(ops volOps, root string, useImage bool, logf func(string, ...any))
 	}
 	if useImage && isForeign(ops.FSType(root)) {
 		for _, id := range imageTitleIDs(root) {
-			if d, err := titleDirWith(ops, root, id, true, logf); err == nil {
+			if d, err := titleDirRoom(ops, root, id, true, false, logf); err == nil {
 				dirs = append(dirs, d)
 			} else {
 				logf("%v", err)
@@ -147,6 +147,6 @@ func writeRecord(d string, t *Title, app, profile string) error {
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(Record{Title: *t, App: app, Profile: profile, Built: time.Now().Format(time.RFC3339)}, "", "  ")
+	b, _ := json.MarshalIndent(Record{Title: *t, App: app, Profile: profile, Built: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
 	return os.WriteFile(filepath.Join(d, "title.json"), b, 0o644)
 }

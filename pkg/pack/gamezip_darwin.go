@@ -58,3 +58,9 @@ func onExternalVolume(dir string) bool {
 	var st syscall.Statfs_t
 	return syscall.Statfs(dir, &st) == nil && strings.HasPrefix(cstr(st.Mntonname[:]), "/Volumes/")
 }
+
+// processAlive: a process with id pid exists (kill 0: EPERM means it exists, owned by someone else).
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}

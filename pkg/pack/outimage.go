@@ -54,7 +54,7 @@ func outPlanWith(ops volOps, out, home, id, name string, useImage bool, logf fun
 		image, vol = hi, hv // one image per title on a drive: the one the title directory already lives in
 	}
 	mnt, err := ensureImage(ops, image, vol, imageUse{dir: out, fs: fsType, holds: "a signed app", what: "the " + id + " app",
-		alt: "pass -o a folder on the Mac's own disk", tail: name + ".app lives there and " + filepath.Join(out, name+".app") + " opens it"}, logf)
+		alt: "pass -o a folder on the Mac's own disk", room: true, tail: name + ".app lives there and " + filepath.Join(out, name+".app") + " opens it"}, logf)
 	if err != nil {
 		return plain, err
 	}
@@ -65,9 +65,19 @@ func outPlanWith(ops volOps, out, home, id, name string, useImage bool, logf fun
 	return outPlan{Dir: mnt, Stub: filepath.Join(out, name+".app"), Image: image, Ref: ref}, nil
 }
 
-// planOutput is outPlanWith on the host.
-func planOutput(out, id, name string, logf func(string, ...any)) (outPlan, error) {
-	return outPlanWith(hostVolOps{}, out, SupportRoot(), id, name, os.Getenv(homeImageEnv) != "0", logf)
+// prepareOutput is prepareOutWith on the host.
+func prepareOutput(out, id, name string, logf func(string, ...any)) (outPlan, error) {
+	return prepareOutWith(hostVolOps{}, out, SupportRoot(), id, name, os.Getenv(homeImageEnv) != "0", logf)
+}
+
+// prepareOutWith plans the output (outPlanWith) and only then creates the -o folder: a disconnected drive is named as
+// such instead of a permission error from creating a folder under /Volumes.
+func prepareOutWith(ops volOps, out, home, id, name string, useImage bool, logf func(string, ...any)) (outPlan, error) {
+	p, err := outPlanWith(ops, out, home, id, name, useImage, logf)
+	if err != nil {
+		return p, err
+	}
+	return p, os.MkdirAll(out, 0o755)
 }
 
 // stubConfig is Contents/Resources/nps5-image.txt of the stand-in (read by assets/outstub.c).

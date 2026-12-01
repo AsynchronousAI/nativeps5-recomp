@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // A title's data directory (build/ with thousands of generated sources, title.json) needs APFS or HFS+. On a drive
@@ -18,8 +20,8 @@ import (
 // list and play. A home on APFS/HFS+ keeps its plain path. NPS5_HOME_IMAGE=0 turns the image off (plain path anyway).
 const homeImageEnv = "NPS5_HOME_IMAGE"
 
-// homeImageMax is the size of a new image (sparse: it grows only with what is written), capped at the drive's free
-// space; below homeImageMin free bytes no image is made.
+// homeImageMax is the size of every image (sparse: it grows only with what is written, so the drive's free space, not
+// this size, is the limit); a build needs homeImageMin free bytes on the drive (checked before each build).
 const (
 	homeImageMax = int64(200) << 30
 	homeImageMin = int64(2) << 30
@@ -45,8 +47,48 @@ type volOps interface {
 	Create(image, volname string, size int64) error // create the sparse APFS image (and its parent folder)
 	Rename(from, to string) error                   // rename; fails when to exists
 	Remove(path string) error                       // remove a (partial) image
+	Temps(dir, base string) []tempImage             // the ".<base>.creating-<pid>.sparsebundle" temporaries in dir
+	Alive(pid int) bool                             // a process with that id exists
 	Attach(image string) (string, error)            // attach, -> mount point
 	SameDrive(a, b string) bool                     // a and b (or their nearest existing parents) are on the same volume
+}
+
+// tempImage is an image being created (or left behind by a create that was killed).
+type tempImage struct {
+	Path string
+	PID  int
+	Mod  time.Time
+}
+
+// staleTempAge: a temporary image this old whose creator is gone is removed.
+const staleTempAge = time.Hour
+
+// tempName is the temporary name of image while this process creates it.
+func tempName(image string, pid int) string {
+	return filepath.Join(filepath.Dir(image), fmt.Sprintf(".%s.creating-%d.sparsebundle", strings.TrimSuffix(filepath.Base(image), ".sparsebundle"), pid))
+}
+
+// parseTempPID: the pid in a tempName base name, -1 when it is not one for base.
+func parseTempPID(name, base string) int {
+	pre := "." + strings.TrimSuffix(base, ".sparsebundle") + ".creating-"
+	if !strings.HasPrefix(name, pre) || !strings.HasSuffix(name, ".sparsebundle") {
+		return -1
+	}
+	pid, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, pre), ".sparsebundle"))
+	if err != nil || pid <= 0 {
+		return -1
+	}
+	return pid
+}
+
+// removeStaleTemps removes the temporaries of image older than staleTempAge whose creating process is gone (a create
+// killed half-way); a live or recent one is another nps5 creating the image right now.
+func removeStaleTemps(ops volOps, image string, now time.Time) {
+	for _, t := range ops.Temps(filepath.Dir(image), filepath.Base(image)) {
+		if now.Sub(t.Mod) > staleTempAge && !ops.Alive(t.PID) {
+			_ = ops.Remove(t.Path)
+		}
+	}
 }
 
 // realPath is p made absolute with every symlink of its existing part resolved (the image paths nps5 writes into a
@@ -106,6 +148,11 @@ func driveOf(p string) string {
 // titleDirWith picks the title directory for id under root (NPS5_HOME). Pure apart from ops; logf gets one line when
 // the APFS image is created or mounted.
 func titleDirWith(ops volOps, root, id string, useImage bool, logf func(string, ...any)) (string, error) {
+	return titleDirRoom(ops, root, id, useImage, true, logf)
+}
+
+// titleDirRoom is titleDirWith; room=false skips the free-space check (list, which writes nothing).
+func titleDirRoom(ops volOps, root, id string, useImage, room bool, logf func(string, ...any)) (string, error) {
 	plain := filepath.Join(root, id)
 	if d := driveOf(root); d != "" && !ops.Exists(d) {
 		return "", fmt.Errorf("the drive %s that holds the nps5 home %s is not connected: connect it, or set NPS5_HOME to a folder on a connected disk", d, root)
@@ -125,7 +172,7 @@ func titleDirWith(ops volOps, root, id string, useImage bool, logf func(string, 
 	}
 	image, vol := imagePaths(realPath(root), id)
 	mnt, err := ensureImage(ops, image, vol, imageUse{dir: root, fs: fs, holds: "a build", what: "the " + id + " build",
-		alt: "set NPS5_HOME to a folder on the Mac's own disk", tail: "the " + id + " build lives there"}, logf)
+		alt: "set NPS5_HOME to a folder on the Mac's own disk", tail: "the " + id + " build lives there", room: room}, logf)
 	if err != nil {
 		return "", err
 	}
@@ -137,24 +184,27 @@ type imageUse struct {
 	dir, fs     string // the folder on the foreign drive and its file system
 	holds, what string // "a build" / "the <id> build"
 	alt, tail   string // the other fix; what the log line ends with
+	room        bool   // a build follows: require homeImageMin free bytes on the drive
 }
 
 // ensureImage returns the mount point of image, creating (sparse APFS) and attaching it when needed.
 func ensureImage(ops volOps, image, vol string, u imageUse, logf func(string, ...any)) (string, error) {
+	if u.room {
+		if err := roomCheck(ops.Free(filepath.Dir(image))); err != nil {
+			return "", fmt.Errorf("%s is on a drive formatted %s, so %s goes into the APFS disk image %s, which needs room on that drive: %v. "+
+				"Fix: free space on that drive, or %s", u.dir, u.fs, u.what, image, err, u.alt)
+		}
+	}
 	if mnt, ok := ops.MountOf(image); ok {
 		return mnt, nil
 	}
 	created := false
 	if !ops.Exists(image) {
-		size, err := imageSize(ops.Free(filepath.Dir(image)))
-		if err != nil {
-			return "", fmt.Errorf("%s is on a drive formatted %s, which cannot hold %s directly, and an APFS disk image for it needs room: %v. "+
-				"Fix: free space on that drive, or %s", u.dir, u.fs, u.holds, err, u.alt)
-		}
+		removeStaleTemps(ops, image, time.Now())
 		// created under a temporary name and renamed: a failed or interrupted create leaves no partial image that later
 		// runs would take for a real one, and of two first builds at once one wins the rename and both attach it
-		tmp := filepath.Join(filepath.Dir(image), fmt.Sprintf(".%s.creating-%d.sparsebundle", strings.TrimSuffix(filepath.Base(image), ".sparsebundle"), os.Getpid()))
-		if err := ops.Create(tmp, vol, size); err != nil {
+		tmp := tempName(image, os.Getpid())
+		if err := ops.Create(tmp, vol, homeImageMax); err != nil {
 			_ = ops.Remove(tmp)
 			return "", fmt.Errorf("%s is on a drive formatted %s, which cannot hold %s; creating the APFS disk image %s for it failed: %v. "+
 				"Fix: free space on that drive (the image is sparse, it needs room for what the build writes), or %s", u.dir, u.fs, u.holds, image, err, u.alt)
@@ -188,17 +238,12 @@ func ensureImage(ops volOps, image, vol string, u imageUse, logf func(string, ..
 	return mnt, nil
 }
 
-// imageSize: the size of a new image for a drive with free bytes (-1 = unknown: the maximum).
-func imageSize(free int64) (int64, error) {
-	switch {
-	case free < 0:
-		return homeImageMax, nil
-	case free < homeImageMin:
-		return 0, fmt.Errorf("only %.1f GB free, at least %d GB needed", float64(free)/(1<<30), homeImageMin>>30)
-	case free < homeImageMax:
-		return free &^ (1<<20 - 1), nil
+// roomCheck: free bytes (-1 = unknown) are enough for a build in an image.
+func roomCheck(free int64) error {
+	if free >= 0 && free < homeImageMin {
+		return fmt.Errorf("only %.1f GB free, at least %d GB needed", float64(free)/(1<<30), homeImageMin>>30)
 	}
-	return homeImageMax, nil
+	return nil
 }
 
 // ResolveTitleDir is TitleDir with the APFS image rule above applied (mounting the image when needed).
@@ -288,6 +333,21 @@ func (hostVolOps) Rename(from, to string) error {
 }
 
 func (hostVolOps) Remove(p string) error { return os.RemoveAll(p) }
+
+func (hostVolOps) Temps(dir, base string) []tempImage {
+	ents, _ := os.ReadDir(dir)
+	var out []tempImage
+	for _, e := range ents {
+		if pid := parseTempPID(e.Name(), base); pid > 0 {
+			if fi, err := e.Info(); err == nil {
+				out = append(out, tempImage{Path: filepath.Join(dir, e.Name()), PID: pid, Mod: fi.ModTime()})
+			}
+		}
+	}
+	return out
+}
+
+func (hostVolOps) Alive(pid int) bool { return processAlive(pid) }
 
 func (hostVolOps) SameDrive(a, b string) bool {
 	da, oka := deviceOf(existingParent(a))

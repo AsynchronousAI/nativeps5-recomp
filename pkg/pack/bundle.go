@@ -33,6 +33,7 @@ type bundleInput struct {
 	Image   string // guest_image.bin
 	Kit     Toolkit
 	Verbose bool
+	Home    string // NPS5_HOME (real path) when it is on a foreign drive with the image on (titleimage.go), else ""
 }
 
 func run(name string, args ...string) (string, error) {
@@ -318,7 +319,6 @@ func assemble(in bundleInput) (string, error) {
 	}
 
 	// Resources.
-	vk := filepath.Base(in.Kit.Vulkan)
 	icd := map[string]any{"file_format_version": "1.0.1", "ICD": map[string]any{"library_path": "../../../Frameworks/" + filepath.Base(in.Kit.KKICD), "api_version": "1.4.0"}}
 	jb, _ := json.MarshalIndent(icd, "", "  ")
 	if err := os.WriteFile(filepath.Join(res, "vulkan", "icd.d", "kosmickrisp_icd.json"), jb, 0o644); err != nil {
@@ -335,33 +335,7 @@ func assemble(in bundleInput) (string, error) {
 	if err := os.WriteFile(filepath.Join(res, "profile.json"), pb, 0o644); err != nil {
 		return "", err
 	}
-	env := []string{
-		"# nps5 launch environment: ${CONTENTS} ${SUPPORT} ${HOME} are expanded by the launcher; variables already set win.",
-		"NPS5_TITLE_ID=" + t.ID,
-		"NPS5_TITLE=" + sanitize(name),
-		"PS4_APP_DIR=" + t.Dump, // the user's dump: read-only /app0, never copied
-		"VK_DRIVER_FILES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
-		"VK_ICD_FILENAMES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
-		"SDL_VULKAN_LIBRARY=${CONTENTS}/Frameworks/" + vk,
-		"PS4RECOMP_DATA_DIR=${SUPPORT}/userdata",
-		"NPS5_USERDATA_DIR=${SUPPORT}/userdata",
-		"NPS5_SAVEDATA_DIR=${SUPPORT}/savedata",
-		"PS4RECOMP_CACHE_DIR=${SUPPORT}/cache",
-		"ANYPS5_SHADER_CACHE_DIR=${SUPPORT}/gpu-cache",
-		"NPS5_GPU_CACHE_DIR=${SUPPORT}/gpu-cache",
-		"NPS5_TIER1_CACHE=${SUPPORT}/tier1_cache",
-		"NPS5_RUNS_DIR=${SUPPORT}/runs",
-		"NPS5_MKDIR=${SUPPORT}/userdata",
-		"NPS5_MKDIR=${SUPPORT}/savedata",
-	}
-	keys := make([]string, 0, len(in.Profile.Env))
-	for k := range in.Profile.Env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		env = append(env, k+"="+in.Profile.Env[k])
-	}
+	env := launchEnv(in, name, filepath.Base(in.Kit.Vulkan))
 	if err := os.WriteFile(filepath.Join(res, "launch.env"), []byte(strings.Join(env, "\n")+"\n"), 0o644); err != nil {
 		return "", err
 	}
@@ -430,4 +404,49 @@ func BuildLauncher(out string) (string, error) {
 		return "", err
 	}
 	return app, nil
+}
+
+// launchEnv is the content of Contents/Resources/launch.env (lines; read by assets/launcher.c).
+func launchEnv(in bundleInput, name, vk string) []string {
+	t := in.Title
+	env := []string{
+		"# nps5 launch environment: ${CONTENTS} ${SUPPORT} ${HOME} are expanded by the launcher; variables already set win.",
+		"NPS5_TITLE_ID=" + t.ID,
+		"NPS5_TITLE=" + sanitize(name),
+		"PS4_APP_DIR=" + t.Dump, // the user's dump: read-only /app0, never copied
+		"VK_DRIVER_FILES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
+		"VK_ICD_FILENAMES=${CONTENTS}/Resources/vulkan/icd.d/kosmickrisp_icd.json",
+		"SDL_VULKAN_LIBRARY=${CONTENTS}/Frameworks/" + vk,
+		"PS4RECOMP_DATA_DIR=${SUPPORT}/userdata",
+		"NPS5_USERDATA_DIR=${SUPPORT}/userdata",
+		"NPS5_SAVEDATA_DIR=${SUPPORT}/savedata",
+		"PS4RECOMP_CACHE_DIR=${SUPPORT}/cache",
+		"ANYPS5_SHADER_CACHE_DIR=${SUPPORT}/gpu-cache",
+		"NPS5_GPU_CACHE_DIR=${SUPPORT}/gpu-cache",
+		"NPS5_TIER1_CACHE=${SUPPORT}/tier1_cache",
+		"NPS5_RUNS_DIR=${SUPPORT}/runs",
+		"NPS5_MKDIR=${SUPPORT}/userdata",
+		"NPS5_MKDIR=${SUPPORT}/savedata",
+	}
+	if in.Home != "" {
+		// LaunchServices (Finder, open, NPS5 Launcher) drops NPS5_HOME: the launcher finds the home image through this
+		env = append(env, "NPS5_IMAGE_HOME="+in.Home)
+	}
+	keys := make([]string, 0, len(in.Profile.Env))
+	for k := range in.Profile.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+in.Profile.Env[k])
+	}
+	return env
+}
+
+// launchHome is bundleInput.Home for the support root root.
+func launchHome(ops volOps, root string, useImage bool) string {
+	if r := realPath(root); useImage && isForeign(ops.FSType(r)) {
+		return r
+	}
+	return ""
 }

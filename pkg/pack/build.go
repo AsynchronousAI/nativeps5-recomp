@@ -142,11 +142,8 @@ func Build(o Options) (string, error) {
 	}
 	// an -o folder on exFAT/FAT/NTFS/SMB: the signed bundle goes into an APFS disk image, a stand-in stays here
 	// (outimage.go); planned before the folder is made, so a disconnected drive is named as such
-	plan, err := planOutput(out, t.ID, fileName(t.Name), logf)
+	plan, err := prepareOutput(out, t.ID, fileName(t.Name), logf)
 	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
 		return "", err
 	}
 	if o.Jobs < 1 {
@@ -210,7 +207,8 @@ func Build(o Options) (string, error) {
 	}
 
 	logf("assembling the bundle")
-	app, err := assemble(bundleInput{Title: t, Profile: prof, Out: plan.Dir, Binary: native, Image: filepath.Join(work, "guest_image.bin"), Kit: kit})
+	app, err := assemble(bundleInput{Title: t, Profile: prof, Out: plan.Dir, Binary: native, Image: filepath.Join(work, "guest_image.bin"), Kit: kit,
+		Home: launchHome(hostVolOps{}, SupportRoot(), os.Getenv(homeImageEnv) != "0")})
 	if err != nil {
 		return "", err
 	}

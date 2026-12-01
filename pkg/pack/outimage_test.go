@@ -311,6 +311,12 @@ func stubLaunch(t *testing.T, ref string) {
 	if code, o := runStub(du, missing); code != 0 || !fileExists(filepath.Join(dir, "du-used")) || !fileExists(marker) { // diskutil first
 		t.Fatalf("diskutil launch: %d %s", code, o)
 	}
+	busy := filepath.Join(dir, "busy-hdiutil") // attach fails (attached already), info lists the image
+	_ = os.WriteFile(busy, []byte("#!/bin/sh\n[ \"$1\" = info ] || exit 1\nprintf 'image-path      : %s\\n/dev/disk10s1\\tApple_APFS\\t%s\\n' \""+image+"\" \""+mnt+"\"\n"), 0o755)
+	_ = os.Remove(marker)
+	if code, o := runStub(missing, busy); code != 0 || !fileExists(marker) {
+		t.Fatalf("attached already: %d %s", code, o)
+	}
 	if code, o := runStub(missing, missing); code != 75 || !strings.Contains(o, "Could not mount the disk image") {
 		t.Fatalf("mount failure: %d %s", code, o)
 	}
@@ -440,6 +446,165 @@ func TestLauncherDataDirInImage(t *testing.T) {
 	if got := launch(); got != filepath.Join(home, "X") {
 		t.Fatalf("APFS home: support %q", got)
 	}
+	// LaunchServices dropped NPS5_HOME: the build wrote it into launch.env
+	_ = os.WriteFile(filepath.Join(contents, "Resources", "launch.env"), []byte("NPS5_TITLE_ID=X\nNPS5_IMAGE_HOME="+home+"\n"), 0o644)
+	noHome := func(extra ...string) (int, string) {
+		_ = os.Remove(marker)
+		var env []string
+		for _, e := range os.Environ() {
+			if !strings.HasPrefix(e, "NPS5_HOME=") {
+				env = append(env, e)
+			}
+		}
+		c := exec.Command(filepath.Join(contents, "MacOS", "G"))
+		c.Env = append(env, append([]string{"NPS5_DISKUTIL=" + filepath.Join(dir, "none"), "NPS5_HDIUTIL=" + hd, "NPS5_STUB_NO_ALERT=1"}, extra...)...)
+		o, err := c.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		}
+		b, _ := os.ReadFile(marker)
+		_ = o
+		return code, strings.TrimSpace(string(b))
+	}
+	if code, got := noHome(); code != 0 || got != filepath.Join(mnt, "X") {
+		t.Fatalf("launch.env home: %d support %q", code, got)
+	}
+	_ = os.RemoveAll(filepath.Join(home, "nps5-X.sparsebundle"))
+	if code, _ := noHome(); code != 77 {
+		t.Fatalf("image of launch.env home missing: exit %d, want 77", code)
+	}
+}
+
+// launch.env carries NPS5_IMAGE_HOME only for a foreign home with the image on; otherwise it is as before.
+func TestLaunchEnvImageHome(t *testing.T) {
+	in := bundleInput{Title: &Title{ID: "X", Name: "G", Dump: "/d"}, Profile: &Profile{Env: map[string]string{"B": "2", "A": "1"}}}
+	plainEnv := launchEnv(in, "G", "libvulkan.1.dylib")
+	for _, l := range plainEnv {
+		if strings.HasPrefix(l, "NPS5_IMAGE_HOME=") {
+			t.Fatalf("APFS home: %v", plainEnv)
+		}
+	}
+	if plainEnv[len(plainEnv)-2] != "A=1" || plainEnv[len(plainEnv)-1] != "B=2" {
+		t.Fatalf("profile env order: %v", plainEnv)
+	}
+	in.Home = volumes + "T5/h"
+	withHome := launchEnv(in, "G", "libvulkan.1.dylib")
+	if len(withHome) != len(plainEnv)+1 || withHome[len(withHome)-3] != "NPS5_IMAGE_HOME="+volumes+"T5/h" {
+		t.Fatalf("foreign home: %v", withHome)
+	}
+	f := newFakeVol()
+	if h := launchHome(f, volumes+"T5/h", true); h != volumes+"T5/h" {
+		t.Errorf("foreign: %q", h)
+	}
+	if h := launchHome(f, volumes+"T5/h", false); h != "" {
+		t.Errorf("image off: %q", h)
+	}
+	if h := launchHome(f, apfsHome, true); h != "" {
+		t.Errorf("APFS: %q", h)
+	}
+}
+
+// title.json times are UTC, so builds made in other time zones compare right.
+func TestWriteRecordUTC(t *testing.T) {
+	d := t.TempDir()
+	if err := writeRecord(d, &Title{ID: "X", Name: "G"}, "/a.app", "p"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(d, "title.json"))
+	var r Record
+	if json.Unmarshal(b, &r) != nil || !strings.HasSuffix(r.Built, "Z") {
+		t.Fatalf("built %q", r.Built)
+	}
+	if !builtAfter("2026-12-01T12:00:00+01:00", "2026-12-01T10:30:00Z") || builtAfter("2026-12-01T10:30:00+01:00", "2026-12-01T10:00:00Z") {
+		t.Fatal("builtAfter compares instants")
+	}
+}
+
+// The -o folder is planned before it is made: a disconnected drive is named, and nothing is created.
+func TestPrepareOutDriveMissing(t *testing.T) {
+	f := newFakeVol()
+	out := volumes + "NPS5TestNoSuchDrive/apps"
+	_, err := prepareOutWith(f, out, apfsHome, "X", "Game", true, func(string, ...any) {})
+	if err == nil || !strings.Contains(err.Error(), volumes+"NPS5TestNoSuchDrive") || !strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("want a not-connected error, got %v", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("%s was created", out)
+	}
+	ok := filepath.Join(t.TempDir(), "apps", "deeper")
+	if p, err := prepareOutWith(f, ok, apfsHome, "X", "Game", true, func(string, ...any) {}); err != nil || p.Dir != ok || !fileExists(ok) {
+		t.Fatalf("plain folder: %+v %v", p, err)
+	}
+}
+
+// NPS5 Launcher's mount memory: a failure is not retried until reset, a mount is reused while it exists; and when
+// diskutil and hdiutil attach both fail (an image attached already), hdiutil info gives the mount point.
+func TestAttachCacheAndInfoFallback(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS")
+	}
+	if _, err := exec.LookPath("clang"); err != nil {
+		t.Skip("clang")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAssets(dir, "imgmount.h"); err != nil {
+		t.Fatal(err)
+	}
+	image := filepath.Join(dir, "nps5-X.sparsebundle")
+	writeTree(t, image, "Info.plist")
+	mnt := filepath.Join(dir, "mnt")
+	writeTree(t, mnt, ".keep")
+	_ = os.WriteFile(filepath.Join(dir, "h.c"), []byte(`#include "imgmount.h"
+int main(int argc, char **argv) {
+  char m[2048];
+  for (int i = 2; i < argc; i++) {
+    if (!strcmp(argv[i], "reset")) { nps5_attach_cache_reset(); continue; }
+    int rc = !strcmp(argv[i], "direct") ? nps5_attach(argv[1], m, sizeof m) : nps5_attach_cached(argv[1], m, sizeof m);
+    printf("%s\n", rc ? "FAIL" : m);
+  }
+  return 0;
+}
+`), 0o644)
+	bin := filepath.Join(dir, "h")
+	if err := compile("-O2", filepath.Join(dir, "h.c"), "-o", bin); err != nil {
+		t.Fatal(err)
+	}
+	spawns := filepath.Join(dir, "spawns")
+	tool := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		_ = os.WriteFile(p, []byte("#!/bin/sh\necho \""+name+" $1\" >> \""+spawns+"\"\n"+body), 0o755)
+		return p
+	}
+	failing := tool("fail", "sleep 0.1; exit 1\n")
+	attaching := tool("ok", "sleep 0.1; printf '/dev/disk10s1\\tApple_APFS\\t%s\\n' \""+mnt+"\"\n")
+	busy := tool("busy", "[ \"$1\" = info ] || exit 1\nprintf 'framework : 700\\n================================================\\nimage-path      : /other.dmg\\n/dev/disk9s1\\tApple_APFS\\t/mnt/other\\n================================================\\nimage-path      : %s\\n/dev/disk10\\tGUID_partition_scheme\\t\\n/dev/disk10s1\\tApple_APFS\\t%s\\n' \""+image+"\" \""+mnt+"\"\n")
+	run := func(du, hd string, args ...string) ([]string, int) {
+		_ = os.Remove(spawns)
+		c := exec.Command(bin, append([]string{image}, args...)...)
+		c.Env = append(os.Environ(), "NPS5_DISKUTIL="+du, "NPS5_HDIUTIL="+hd)
+		o, err := c.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(spawns)
+		return strings.Fields(strings.TrimSpace(string(o))), strings.Count(string(b), "\n")
+	}
+	// failing tools: diskutil attach, hdiutil attach, hdiutil info = 3 spawns once; the next two calls spawn nothing; reset retries
+	if out, n := run(failing, failing, "cached", "cached", "cached", "reset", "cached"); strings.Join(out, " ") != "FAIL FAIL FAIL FAIL" || n != 6 {
+		t.Fatalf("failure memory: %v, %d spawns", out, n)
+	}
+	// a working mount: one spawn, then reused while the mount point exists
+	if out, n := run(attaching, failing, "cached", "cached", "cached"); strings.Join(out, " ") != strings.Repeat(mnt+" ", 2)+mnt || n != 1 {
+		t.Fatalf("mount memory: %v, %d spawns", out, n)
+	}
+	// diskutil fails, hdiutil attach exits 1 (attached already): hdiutil info names the mount point
+	if out, n := run(failing, busy, "direct"); len(out) != 1 || out[0] != mnt || n != 3 {
+		t.Fatalf("info fallback: %v, %d spawns", out, n)
+	}
 }
 
 // Opt-in host smoke (real statfs, hdiutil, codesign, LaunchServices): NPS5_OUT_SMOKE_DIR=<a throwaway folder on an
@@ -498,5 +663,15 @@ func TestOutImageHostSmoke(t *testing.T) {
 		t.Fatalf("launch through the stand-in: probe %q %v, image mounted at %q %v", b, err, mnt, ok)
 	}
 	t.Logf("ran %s", strings.TrimSpace(string(b)))
+	// the real diskutil image attach output (image mounted already) parses to the same mount point
+	du := func(name string, args ...string) ([]byte, error) {
+		if name != "diskutil" {
+			return nil, errors.New("diskutil only")
+		}
+		return exec.Command(name, args...).Output()
+	}
+	if m, err := attachWith(du, p.Image); err != nil || m != mnt {
+		t.Fatalf("diskutil image attach parse: %q %v, want %q", m, err, mnt)
+	}
 	_, _ = run("hdiutil", "detach", mnt)
 }
