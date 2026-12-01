@@ -104,7 +104,9 @@ func TestShippedProfile0119Ports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"fast_lighting": "", "garlic_pool": "game", "havok_contact_guard": "", "dynres": "game", "soft_cmdbuf_assert": ""}
+	want := map[string]string{"fast_lighting": "", "garlic_pool": "game", "havok_contact_guard": "", "dynres": "game", "soft_cmdbuf_assert": "",
+		"upscaling": "off", "render_scale": "p720"}
+	ours := map[string]bool{"upscaling": true, "render_scale": true} // the 01.007 settings re-found on 01.019: not AstroHybrid sites
 	img := map[uint64][]byte{}
 	at := map[string]uint64{}
 	for pi, p := range q.Builds[0].Patches {
@@ -115,7 +117,7 @@ func TestShippedProfile0119Ports(t *testing.T) {
 		delete(want, p.Key)
 		for si, s := range p.Sites {
 			_, err := strconv.ParseUint(strings.TrimPrefix(s.Addr, "0x"), 16, 64)
-			if err != nil || len(s.FuncSHA256) != 64 || !strings.Contains(s.Note, "AstroHybrid") {
+			if err != nil || len(s.FuncSHA256) != 64 || (!ours[p.Key] && !strings.Contains(s.Note, "AstroHybrid")) || (ours[p.Key] && s.Note == "") {
 				t.Errorf("%s site %s: %v, no identity or no credit", p.Key, s.Addr, err)
 			}
 			b, err := hexBytes(s.Bytes)

@@ -73,7 +73,9 @@ import (
 // (a constant table that must agree with the setting): no code changes; the runtime writes the
 // option's value into the guest word when the setting first needs it (the slot holds that value)
 // and the profile asserts the word's bytes and the SHA-256 of a range of the image around it
-// ("func"/"func_size"/"func_sha256" name that range). Each option of a live setting must have the
+// ("func"/"func_size"/"func_sha256" name that range). A data32 site with "at_start" is instead written once,
+// after the image is loaded and before the guest's entry, for any choice setting (core/nps5_patchdata.c):
+// a table the game reads while it starts. Each option of a live setting must have the
 // game's behaviour at one option at least: "keep" (or the build's own word) for these sites.
 //
 // Only the chunks that hold a site are lifted again when a profile is added, changed or
@@ -129,6 +131,9 @@ type PatchSite struct {
 	// value / value-f32: the constant per option, in option order. value: an integer (decimal or
 	// 0x hex); value-f32: a decimal float. override / data32: "keep" or a 32-bit unsigned integer.
 	Values []string `json:"values,omitempty"`
+	// data32: the word is written once after the image is loaded and before the guest starts (a table the game
+	// reads while it starts), for every setting; without it a data32 word belongs to the setting's live runtime.
+	AtStart bool `json:"at_start,omitempty"`
 	// override: the instruction's own result stays when it is negative (bit 31 set).
 	KeepNegative bool `json:"keep_negative,omitempty"`
 	// branch-never-if-zero: the 64-bit guest register ("r15") whose zero value keeps the branch
@@ -224,6 +229,7 @@ type patchSiteBound struct {
 	keepNeg bool     // override site: keep a negative own result
 	guard   string   // branch-never-if-zero site: the host register tested
 	own     uint64   // data32 site: the build's word (the runtime checks it before writing)
+	atStart bool     // data32 site: written before the guest starts (nps5_patchdata.c)
 }
 
 // symbol is the host symbol the lowering of the site must mention.
@@ -329,6 +335,9 @@ func (e *AsmEmitter) bindPatchBuild(b *PatchBuild) (*patchState, error) {
 			if s.KeepNegative && s.Op != PatchOverride {
 				return nil, fmt.Errorf("patch %s: keep_negative at %s is for an override site", p.Key, s.Addr)
 			}
+			if s.AtStart && s.Op != PatchData32 {
+				return nil, fmt.Errorf("patch %s: at_start at %s is for a data32 site", p.Key, s.Addr)
+			}
 			if s.Reg != "" && s.Op != PatchBranchNeverIfZero {
 				return nil, fmt.Errorf("patch %s: reg at %s is for a %s site", p.Key, s.Addr, PatchBranchNeverIfZero)
 			}
@@ -347,7 +356,7 @@ func (e *AsmEmitter) bindPatchBuild(b *PatchBuild) (*patchState, error) {
 				if err != nil {
 					return nil, fmt.Errorf("patch %s: %s at %s: %v", p.Key, s.Op, s.Addr, err)
 				}
-				st.sites[guest] = patchSiteBound{guest: guest, value: true, kind: lifter.PatchValueData32, vals: vals, slot: st.nvalues, own: own}
+				st.sites[guest] = patchSiteBound{guest: guest, value: true, kind: lifter.PatchValueData32, vals: vals, slot: st.nvalues, own: own, atStart: s.AtStart}
 				st.seen[guest] = true // no instruction: nothing to lower
 				st.nvalues++
 				guests = append(guests, guest)
@@ -825,7 +834,8 @@ func (s *patchState) choicesC(b *strings.Builder) {
 		fmt.Fprintf(b, "static const Nps5ChoiceValue values_%d[] = {", i)
 		for k, g := range s.guests[i] {
 			site := s.sites[g]
-			// "f32" is the site kind: 0 integer, 1 float, 2 override (live), 3 data32 (live), 4 override keep_negative.
+			// "f32" is the site kind: 0 integer, 1 float, 2 override (live), 3 data32 (live), 4 override keep_negative,
+			// 5 data32 written before the guest starts.
 			f32 := 0
 			switch {
 			case site.kind == lifter.PatchValueF32:
@@ -834,6 +844,8 @@ func (s *patchState) choicesC(b *strings.Builder) {
 				f32 = 4
 			case site.kind == lifter.PatchValueOverride:
 				f32 = 2
+			case site.kind == lifter.PatchValueData32 && site.atStart:
+				f32 = 5
 			case site.kind == lifter.PatchValueData32:
 				f32 = 3
 			}

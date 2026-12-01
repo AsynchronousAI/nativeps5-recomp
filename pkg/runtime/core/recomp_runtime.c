@@ -1092,9 +1092,14 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
   return ctx;
 }
 
+// nps5_patchdata.c: start-time data sites of the patch profile (the image is loaded, no guest code has run).
+// Weak no-op here, so that a program (or a test) without that file still links.
+__attribute__((weak)) void nps5_patchdata_start(void) {}
+
 void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
   if (!ctx)
     return;
+  nps5_patchdata_start();
   ctx->proc_param_addr = proc_param_addr;
   if (ctx->process_ctx) {
     ctx->process_ctx->proc_param_addr = proc_param_addr;

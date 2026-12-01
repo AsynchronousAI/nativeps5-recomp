@@ -79,6 +79,342 @@
           ]
         },
         {
+          "key": "upscaling",
+          "title": "Upscaling",
+          "description": "Renders the 3D scene at 720p or 900p instead of 1080p and lets Apple MetalFX (spatial) scale it to the game's output size; menus and text stay sharp (the 01.007 setting of PPSA21564 on the 01.019 build: there the per-level sizes are tables, written before the game starts). 720p and 900p also set the level-0 light-tile grid and lock the dynamic resolution at level 0. Off is the game's own 1080p picture and upscaler. Default off on 01.019 until its shader lists are prepared for it.",
+          "env": "NPS5_ASTRO_UPSCALING",
+          "default_option": "off",
+          "options": [
+            {
+              "name": "off",
+              "label": "Off (native 1080p, game upscaler)"
+            },
+            {
+              "name": "metalfx900",
+              "label": "MetalFX quality (900p)",
+              "setenv": {
+                "KYTY_METALFX": "spatial",
+                "NPS5_ASTRO_DYNRES": "fixed"
+              }
+            },
+            {
+              "name": "metalfx720",
+              "label": "MetalFX performance (720p)",
+              "setenv": {
+                "KYTY_METALFX": "spatial",
+                "NPS5_ASTRO_DYNRES": "fixed"
+              }
+            }
+          ],
+          "sites": [
+            {
+              "addr": "0x87f1e80",
+              "bytes": "80070000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87f1e80",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "keep",
+                "1600",
+                "1280"
+              ],
+              "note": "size table of scene-parameter function 0x7384f20 (guest 0x8bf1e80): {u32 width[5], u32 height[5], f32 width[5]} per dynamic-resolution level = {1920x1080, 2432x1368, 2432x1368, 3328x1872, 3840x2160}; the 01.007 build had these as constants in the function's level cases: level-0 width"
+            },
+            {
+              "addr": "0x87f1e94",
+              "bytes": "38040000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87f1e80",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "keep",
+                "900",
+                "720"
+              ],
+              "note": "same table: level-0 height"
+            },
+            {
+              "addr": "0x87f1ea8",
+              "bytes": "0000f044",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87f1e80",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "keep",
+                "1153957888",
+                "1151336448"
+              ],
+              "note": "same table: level-0 width as a float (1600.0 / 1280.0 bits; texture LOD bias, read by the next function)"
+            },
+            {
+              "addr": "0x8714550",
+              "bytes": "80070000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x8714550",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "keep",
+                "1600",
+                "1280"
+              ],
+              "note": "size table of scene-parameter function 0x707ef70 (guest 0x8b14550): {u32 width[5], u32 height[5], f32 width[5]} per dynamic-resolution level = {1920x1080, 2432x1368, 2432x1368, 3328x1872, 3840x2160}; the 01.007 build had these as constants in the function's level cases: level-0 width"
+            },
+            {
+              "addr": "0x8714564",
+              "bytes": "38040000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x8714550",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "keep",
+                "900",
+                "720"
+              ],
+              "note": "same table: level-0 height"
+            },
+            {
+              "addr": "0x8714578",
+              "bytes": "0000f044",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x8714550",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "keep",
+                "1153957888",
+                "1151336448"
+              ],
+              "note": "same table: level-0 width as a float (1600.0 / 1280.0 bits; texture LOD bias, read by the next function)"
+            },
+            {
+              "addr": "0x87edb8c",
+              "bytes": "44000000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87edb8c",
+              "func_size": 40,
+              "func_sha256": "cd44ce4ecda4c982576ac8eab89894d1b614f454b243c836205664034025b3d8",
+              "values": [
+                "keep",
+                "57",
+                "45"
+              ],
+              "note": "light-tile grid tables (guest 0x8bedb8c: tiles y per level {68, 86, 86, 117, 135}, 0x8bedba0: tiles x {120, 152, 152, 208, 240}; byte-identical to 01.007's at 0x87e984c): level-0 tiles y = ceil(height/16)"
+            },
+            {
+              "addr": "0x87edba0",
+              "bytes": "78000000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87edb8c",
+              "func_size": 40,
+              "func_sha256": "cd44ce4ecda4c982576ac8eab89894d1b614f454b243c836205664034025b3d8",
+              "values": [
+                "keep",
+                "100",
+                "80"
+              ],
+              "note": "same tables: level-0 tiles x = width/16"
+            }
+          ]
+        },
+        {
+          "key": "render_scale",
+          "title": "Render scale",
+          "description": "Automatic: the 3D scene drops to 540p while frames take longer than the budget (33 ms; NPS5_RENDER_TARGET_MS) and returns when there is headroom; 540p always; or the game's own level selection (default on 01.019). The switch uses the game's own dynamic-resolution pipeline sets (level 1 is built at 960x540). NPS5_RENDER=auto|720|540 chooses too. Assumes the Upscaling setting's 720p.",
+          "default_option": "p720",
+          "options": [
+            {
+              "name": "auto",
+              "label": "Automatic (540p when frames are over budget)"
+            },
+            {
+              "name": "p540",
+              "label": "540p always"
+            },
+            {
+              "name": "p720",
+              "label": "The game's own level selection (default)"
+            }
+          ],
+          "sites": [
+            {
+              "addr": "0xc62a87",
+              "bytes": "8b80b0933000",
+              "op": "override",
+              "values": [
+                "0",
+                "0",
+                "keep"
+              ],
+              "note": "per-frame application update, function 0xc627d0 (guest 0x10627d0; the 01.007 function 0xc53370 with moved struct offsets): 'mov eax, [rax+0x3093b0]' = the renderer's requested DRS level; the game compares it with the current level and switches pipeline sets on a change",
+              "func": "0xc627d0",
+              "func_size": 740,
+              "func_sha256": "92be16e38a4a0378b678593675597ce72436a5451d0c5e9f3ad2979955475eb8"
+            },
+            {
+              "addr": "0xc62a97",
+              "bytes": "8b83f0230000",
+              "op": "override",
+              "values": [
+                "0",
+                "0",
+                "keep"
+              ],
+              "note": "same selector, other branch: 'mov eax, [rbx+0x23f0]' = the application's DRS level",
+              "func": "0xc627d0",
+              "func_size": 740,
+              "func_sha256": "92be16e38a4a0378b678593675597ce72436a5451d0c5e9f3ad2979955475eb8"
+            },
+            {
+              "addr": "0x73e5cad",
+              "bytes": "89d8",
+              "op": "override",
+              "values": [
+                "0",
+                "0",
+                "keep"
+              ],
+              "keep_negative": true,
+              "note": "per-frame scene level getter, function 0x73e5c10 (guest 0x77e5c10; shape-identical to 01.007's 0x7418ad0): 'mov eax, ebx' returns the scene's DRS level (light-tile grid table lookup); a negative level (no DRS) stays",
+              "func": "0x73e5c10",
+              "func_size": 338,
+              "func_sha256": "b21df4b7b3b1b2d3367437b9f815c5266cb23b9fae9ec2bcf2d6656350b96365"
+            },
+            {
+              "addr": "0x87f1e84",
+              "bytes": "80090000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87f1e80",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "960",
+                "960",
+                "keep"
+              ],
+              "note": "size table of scene-parameter function 0x7384f20 (guest 0x8bf1e80): {u32 width[5], u32 height[5], f32 width[5]} per dynamic-resolution level = {1920x1080, 2432x1368, 2432x1368, 3328x1872, 3840x2160}; the 01.007 build had these as constants in the function's level cases: level-1 width"
+            },
+            {
+              "addr": "0x87f1e98",
+              "bytes": "58050000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87f1e80",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "540",
+                "540",
+                "keep"
+              ],
+              "note": "same table: level-1 height"
+            },
+            {
+              "addr": "0x87f1eac",
+              "bytes": "00001845",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87f1e80",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "1148190720",
+                "1148190720",
+                "keep"
+              ],
+              "note": "same table: level-1 width as a float (960.0 bits)"
+            },
+            {
+              "addr": "0x8714554",
+              "bytes": "80090000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x8714550",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "960",
+                "960",
+                "keep"
+              ],
+              "note": "size table of scene-parameter function 0x707ef70 (guest 0x8b14550): {u32 width[5], u32 height[5], f32 width[5]} per dynamic-resolution level = {1920x1080, 2432x1368, 2432x1368, 3328x1872, 3840x2160}; the 01.007 build had these as constants in the function's level cases: level-1 width"
+            },
+            {
+              "addr": "0x8714568",
+              "bytes": "58050000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x8714550",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "540",
+                "540",
+                "keep"
+              ],
+              "note": "same table: level-1 height"
+            },
+            {
+              "addr": "0x871457c",
+              "bytes": "00001845",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x8714550",
+              "func_size": 60,
+              "func_sha256": "8ec413bdca6629488eddf3463504c479810289d6b7dfb69a5ac54fc2b70c1a07",
+              "values": [
+                "1148190720",
+                "1148190720",
+                "keep"
+              ],
+              "note": "same table: level-1 width as a float (960.0 bits)"
+            },
+            {
+              "addr": "0x87edb90",
+              "bytes": "56000000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87edb8c",
+              "func_size": 40,
+              "func_sha256": "cd44ce4ecda4c982576ac8eab89894d1b614f454b243c836205664034025b3d8",
+              "values": [
+                "34",
+                "34",
+                "keep"
+              ],
+              "note": "light-tile grid tables (guest 0x8bedb8c: tiles y per level {68, 86, 86, 117, 135}, 0x8bedba0: tiles x {120, 152, 152, 208, 240}; byte-identical to 01.007's at 0x87e984c): level-1 tiles y = ceil(540/16)"
+            },
+            {
+              "addr": "0x87edba4",
+              "bytes": "98000000",
+              "op": "data32",
+              "at_start": true,
+              "func": "0x87edb8c",
+              "func_size": 40,
+              "func_sha256": "cd44ce4ecda4c982576ac8eab89894d1b614f454b243c836205664034025b3d8",
+              "values": [
+                "60",
+                "60",
+                "keep"
+              ],
+              "note": "same tables: level-1 tiles x = 960/16"
+            }
+          ]
+        },
+        {
           "key": "dynres",
           "title": "Dynamic resolution",
           "description": "Fixed 1080p keeps the game's dynamic resolution at level 0 (1920x1080, the AstroHybrid 01.019 lock; needed before MetalFX upscaling returns on 01.019). Game lets the game pick its level.",
