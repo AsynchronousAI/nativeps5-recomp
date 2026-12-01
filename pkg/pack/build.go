@@ -153,6 +153,14 @@ func Build(o Options) (string, error) {
 
 	work := filepath.Join(TitleDir(t.ID), "build")
 	native := filepath.Join(work, "native")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return "", err
+	}
+	if fstype, _ := volumeInfo(work); fstype != "" {
+		if err := buildFSCheck(work, fstype, os.Getenv(BuildFSAllowEnv) == "1"); err != nil {
+			return "", err
+		}
+	}
 	args, err := prof.Args(cli.SupportsFlag)
 	if err != nil {
 		return "", err

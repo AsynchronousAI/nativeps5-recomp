@@ -10,7 +10,15 @@
 #    zero-returning stubs and listed.  These are bring-up concessions: GPU/audio are out of scope for M1.
 # env: NPS5_JOBS|M1_JOBS|NPS5_BUILD_J=<n> compile parallelism (incremental relink is automatic, see below)
 # usage: m1_native_build.sh <outdir> <binary>      exit 0 = binary produced
+#        m1_native_build.sh --list-sources <outdir>  print the sources it would compile (tests) and exit
+# AppleDouble files ("._name", written by macOS next to every file on exFAT/FAT/SMB volumes) are never sources, headers
+# or objects: they hold metadata, not code (a build dir on an exFAT disk compiled 4,143 of them and never finished).
 set -u
+# list_sources: every source under the current dir except tier1_cache/ and AppleDouble "._*" files, sorted, without "./"
+list_sources() {
+  find . -path ./tier1_cache -prune -o -type f ! -name '._*' \( -name '*.c' -o -name '*.s' -o -name '*.S' -o -name '*.m' -o -name '*.mm' -o -name '*.cpp' \) -print | sed 's|^\./||' | sort
+}
+if [ "${1:-}" = "--list-sources" ]; then cd "${2:?usage: m1_native_build.sh --list-sources <outdir>}" || exit 2; list_sources; exit 0; fi
 D="$(cd "$1" && pwd)"; OUT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/.." && pwd)"
 CACHE="${OBJ_CACHE:-$HERE/../tests/ps5/build/objcache}"; mkdir -p "$CACHE"
@@ -24,7 +32,7 @@ LDFLAGS="$LDFLAGS -lc++ ${NPS5_LDEXTRA:-}"
 # NPS5_KEEP_SYMS=1: keep local symbols (drop -Wl,-x) so the performance trace and crash reports can name shims and runtime functions.
 [ -n "${NPS5_KEEP_SYMS:-}" ] && LDFLAGS="${LDFLAGS//-Wl,-x/}"
 THIRD="-I$REPO/3rdparty/minimp3 -I$REPO/3rdparty/libatrac9/C/src"
-GKEY=$( { echo "$CFLAGS $THIRD"; find . \( -name '*.h' -o -name '*.hpp' \) | sort | xargs shasum; } | shasum | cut -c1-16)
+GKEY=$( { echo "$CFLAGS $THIRD"; find . ! -name '._*' \( -name '*.h' -o -name '*.hpp' \) | sort | xargs shasum; } | shasum | cut -c1-16)
 export CFLAGS THIRD CACHE GKEY
 # Incremental relink: an object that exists, is newer than its source and was built under the same
 # flags + headers (GKEY, recorded in .nps5_gkey) is kept. The translator rewrites a generated source
@@ -54,7 +62,7 @@ cc_one() { # $1=src ; prints "FAIL src" on compile failure ; object left next to
   else echo "SKIP $src"; rm -f "$obj"; fi
 }
 export -f cc_one
-find . -path ./tier1_cache -prune -o -type f \( -name '*.c' -o -name '*.s' -o -name '*.S' -o -name '*.m' -o -name '*.mm' -o -name '*.cpp' \) -print | sed 's|^\./||' | sort \
+list_sources \
   | xargs -P "${NPS5_JOBS:-${M1_JOBS:-${NPS5_BUILD_J:-$(sysctl -n hw.ncpu)}}}" -I{} bash -c 'cc_one "$@"' _ {} > compile.skipped
 echo "skipped $(wc -l < compile.skipped | tr -d ' ') source file(s) (see $D/compile.skipped)"
 rm -f nps5_stubs.o nps5_stubs.c
@@ -69,7 +77,7 @@ for s in "$REPO"/3rdparty/libatrac9/C/src/*.c; do
   LIB9+=("$o")
 done
 # tier1_cache/ holds run-time fragments (and work directories of interrupted compiles): not part of the image.
-OBJS="$(find . -path ./tier1_cache -prune -o -name '*.o' -print | sort) ${LIB9[*]}"
+OBJS="$(find . -path ./tier1_cache -prune -o ! -name '._*' -name '*.o' -print | sort) ${LIB9[*]}"
 # shellcheck disable=SC2086
 clang -target arm64-apple-darwin $LDFLAGS $OBJS -o "$OUT" 2> link.err; rc=$?
 if [ $rc -ne 0 ]; then
