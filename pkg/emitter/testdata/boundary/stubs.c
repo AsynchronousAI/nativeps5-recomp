@@ -59,3 +59,9 @@ x87_fast_ret recomp_x87_run_fast(void *ctx, const uint64_t *pairs, uint64_t n) {
   (void)ctx; (void)pairs; (void)n;
   return r;
 }
+
+/* recomp_runtime.c calls into the Kyty seam and the UE5 code-source module (not linked here): the harness runs
+   neither a GPU library nor a UE5 title, so these are the "not active" answers. */
+void nps5_ue5_selftest_maybe(void *process) { (void)process; }
+void nps5_kyty_guest_ready(void *ctx) { (void)ctx; }
+void *nps5_kyty_lib_handle(void) { return 0; }
