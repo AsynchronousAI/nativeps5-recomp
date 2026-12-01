@@ -2,6 +2,7 @@ package lifter
 
 import (
 	"fmt"
+	"strings"
 
 	"ps4-recomp/pkg/disasm"
 
@@ -18,9 +19,26 @@ const PatchFlagsSymbol = "_nps5_guest_patch_flags"
 
 // PatchSite is one patched conditional branch. With the flag byte of Slot non-zero the branch is
 // always taken (Always) or never taken; with the byte zero it is the game's own branch.
+//
+// GuardReg (a host 64-bit register name, "" = none) makes a guard site instead: with the flag byte
+// non-zero the branch is never taken while that guest register is zero, and is the game's own
+// branch otherwise (a NULL guard: the path behind the branch, which dereferences the register, is
+// entered only when it is not NULL). Always is false for a guard site.
 type PatchSite struct {
-	Slot   int
-	Always bool
+	Slot     int
+	Always   bool
+	GuardReg string
+}
+
+// GuestGPR64 returns the host register of a 64-bit general-purpose guest register named like
+// x86asm prints it ("R15", case-insensitive); ok is false for any other name.
+func GuestGPR64(name string) (host string, ok bool) {
+	for r, d := range arm64RegMap {
+		if d.Size == 8 && !d.IsHigh8 && r >= x86asm.RAX && r <= x86asm.R15 && strings.EqualFold(r.String(), name) {
+			return d.X, true
+		}
+	}
+	return "", false
 }
 
 // SetPatchSites installs the patch points by guest address. The map is shared read-only by the
@@ -42,6 +60,9 @@ func (l *Arm64Lifter) patchPointPrefix(inst disasm.Instruction, nextPC uint64, f
 		return nil, fmt.Errorf("patch point at 0x%x: %s is not a relative conditional branch", inst.Address, inst.Inst.Op)
 	}
 	dest := nextPC
+	if ps.GuardReg != "" && ps.Always {
+		return nil, fmt.Errorf("patch point at 0x%x: a guard site is never forced taken", inst.Address)
+	}
 	if ps.Always {
 		dest = uint64(int64(nextPC) + int64(rel))
 	}
@@ -52,6 +73,10 @@ func (l *Arm64Lifter) patchPointPrefix(inst disasm.Instruction, nextPC uint64, f
 		fmt.Sprintf("    add x16, x16, %s@PAGEOFF", PatchFlagsSymbol),
 		fmt.Sprintf("    ldrb w16, [x16, #%d]", ps.Slot),
 		"    cbz w16, " + skip,
+	}
+	if ps.GuardReg != "" {
+		// cbnz does not touch NZCV: a non-zero guard register leaves the game's own branch below.
+		lines = append(lines, fmt.Sprintf("    cbnz %s, %s", ps.GuardReg, skip))
 	}
 	lines = append(lines, l.branchTo(fn, dest)...)
 	return append(lines, skip+":"), nil

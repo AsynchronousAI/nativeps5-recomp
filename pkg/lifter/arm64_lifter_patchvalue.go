@@ -97,8 +97,8 @@ func PatchValueTarget(inst x86asm.Inst, kind PatchValueKind) (reg string, imm ui
 		// YMM half (v16+N) keeps what the ordinary lowering left there.
 		return lowS, 0, nil
 	case PatchValueOverride:
-		if inst.Op != x86asm.MOV {
-			return "", 0, fmt.Errorf("%s is not a mov", inst.Op)
+		if inst.Op != x86asm.MOV && inst.Op != x86asm.ADD {
+			return "", 0, fmt.Errorf("%s is not a mov or an add", inst.Op)
 		}
 		r, ok := inst.Args[0].(x86asm.Reg)
 		if !ok {
@@ -120,10 +120,25 @@ func PatchValueTarget(inst x86asm.Inst, kind PatchValueKind) (reg string, imm ui
 		default:
 			return "", 0, fmt.Errorf("not a register <- register or register <- m32 move")
 		}
-		// A 32-bit mov writes the register zero-extended and nothing else: no flags, no memory.
+		// A 32-bit mov writes the register zero-extended and nothing else: no flags, no memory. An
+		// add (PatchOverrideAddOK: keep_negative sites only) also sets the flags from its own sum,
+		// which the override leaves as they are.
 		return desc.W, 0, nil
 	}
 	return "", 0, fmt.Errorf("unknown value kind %d", kind)
+}
+
+// PatchOverrideAddOK reports whether an override site on inst is allowed with keepNegative: a
+// "add r32, r32|m32" site must keep a negative own result. Then the replaced register and the add's
+// sign flag agree (a non-negative sum is replaced by a value below 2^31, a negative one stays), so
+// code that branches on SF right after it (js/jns) behaves as with the replaced value. The other
+// flags stay the add's: the profile names such a site only where nothing reads them before they
+// are set again (its note says so; the function's SHA-256 pins the code that was checked).
+func PatchOverrideAddOK(inst x86asm.Inst, keepNegative bool) error {
+	if inst.Op == x86asm.ADD && !keepNegative {
+		return fmt.Errorf("an override on an add needs keep_negative (its sign flag must agree with the register)")
+	}
+	return nil
 }
 
 // patchValueSuffix returns the lines that go behind the lowering of inst:

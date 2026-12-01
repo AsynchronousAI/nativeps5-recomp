@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"ps4-recomp/pkg/disasm"
+
 	"golang.org/x/arch/x86/x86asm"
 )
 
@@ -125,7 +127,9 @@ func TestPatchPointExec(t *testing.T) {
 	dir := t.TempDir()
 	var asm strings.Builder
 	asm.WriteString(".text\n")
-	variants := []*PatchSite{nil, {Slot: 3, Always: true}, {Slot: 3, Always: false}}
+	// Guard sites (branch-never-if-zero): RBX is 0 at the branch (never taken while on), RCX is 0x1234 (the game's branch).
+	variants := []*PatchSite{nil, {Slot: 3, Always: true}, {Slot: 3, Always: false},
+		{Slot: 3, GuardReg: arm64RegMap[x86asm.RBX].X}, {Slot: 3, GuardReg: arm64RegMap[x86asm.RCX].X}}
 	regs := []x86asm.Reg{x86asm.RAX, x86asm.RBX, x86asm.RCX, x86asm.R14}
 	nfn := 0
 	for si := range patchSeqs {
@@ -198,7 +202,12 @@ int main(void) {
 				for r14 := uint64(0); r14 < 2; r14++ {
 					taken := r14 == 0 // je after test r14b / jb after cmp r14,1
 					if v != nil && flag == 1 {
-						taken = v.Always
+						switch v.GuardReg {
+						case "":
+							taken = v.Always
+						case arm64RegMap[x86asm.RBX].X:
+							taken = false
+						}
 					}
 					rax := uint64(1)
 					if taken {
@@ -222,4 +231,30 @@ int main(void) {
 		t.Fatalf("lifted patch points ran differently:\n got (fn flag r14 rax rbx rcx)\n%s want\n%s", out, want.String())
 	}
 	t.Logf("%d executed cases", checks)
+}
+
+// A guard site tests its register with cbnz (NZCV untouched) between the flag test and the forced
+// fall-through, and a guard site cannot be forced taken.
+func TestPatchGuardText(t *testing.T) {
+	const entry = 0x50000
+	got := liftPatchSeq(t, 0, entry, &PatchSite{Slot: 2, GuardReg: "x15"})
+	text := strings.Join(got, "\n")
+	want := fmt.Sprintf("    cbnz x15, L_pp_0x%x_", entry+patchSeqs[0].site)
+	at := strings.Index(text, want)
+	if at < 0 || !strings.Contains(text[at:], fmt.Sprintf("    b L_fn_0x%x_loc_0x%x", entry, entry+patchSeqs[0].site+2)) {
+		t.Fatalf("no guard test before the forced fall-through:\n%s", text)
+	}
+	if h, ok := GuestGPR64("r15"); !ok || h != "x15" {
+		t.Errorf("GuestGPR64(r15) = %q %v", h, ok)
+	}
+	for _, bad := range []string{"r15d", "xmm0", "rip", ""} {
+		if _, ok := GuestGPR64(bad); ok {
+			t.Errorf("GuestGPR64(%q) accepted", bad)
+		}
+	}
+	l := NewArm64LifterMode(nil, AddrBase)
+	in := disasm.Instruction{Address: entry + 3, Inst: decodeHex(t, "7405")}
+	if _, err := l.patchPointPrefix(in, entry+5, nil, PatchSite{Slot: 2, Always: true, GuardReg: "x15"}); err == nil {
+		t.Errorf("a forced-taken guard site was accepted")
+	}
 }
