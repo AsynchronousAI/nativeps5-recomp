@@ -95,7 +95,9 @@ optional `elf <sha256 prefix>` line (8 to 64 hex digits) names the input the add
 seeds and a warning, so a different build of the game is never seeded with addresses of this one. `profiles/seeds/PPSA21564.seeds`
 lists the three world-map fragments of Astro Bot (the only tier-1 misses of every ASTRO run on record), and the ASTRO profile
 passes it with `-seeds-from`, so they are translated with the rest and the first open of the world map needs no live translation
-and no build folder. The seed list is part of the translation stamp.
+and no build folder. `profiles/seeds/PPSA21567.seeds` is the same for the EU 01.019 build (the three entries moved by +0xb9d0);
+without it a cold tier-1 cache stalled the title screen 20 s and more after the logo. Every profile of that engine must ship its
+own list (test `TestPhyssubProfilesCarrySeeds`). The seed list is part of the translation stamp.
 
 A missing `lifter_manifest.json` (the build folder was moved, renamed or cleaned) fails the miss with `bad_manifest` and the text
 "the build folder is missing (...): rebuild with nps5 build"; the console line of a failed miss carries the detail.

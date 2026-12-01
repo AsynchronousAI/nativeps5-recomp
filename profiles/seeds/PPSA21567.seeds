@@ -1,0 +1,11 @@
+# Tier-1 entry points for Astro Bot EU 01.019 (PPSA21567): the code static discovery does not reach but the game runs
+# when the world map opens (the title screen's backdrop). Without them the first open translated them while the game
+# ran: on a cold tier-1 cache a stall of 20 s and more after the logo (translator load + compile on the laptop), which
+# looked like a hang. Same three entries as PPSA21564 01.007 (0xadb4e5/f0/570), moved by +0xb9d0 in 01.019.
+# Found by the tier-1 miss logs of every PPSA21567 run on record (box 3 + laptop): these are the only three there are.
+# Addresses are final guest addresses (addr mode base); the `elf` line is the start of the SHA-256 of the input
+# they belong to: another build of the game ignores this file (the translator says so).
+elf 869427fee21bcf26
+0xae6eb5
+0xae6ec0
+0xae6f40

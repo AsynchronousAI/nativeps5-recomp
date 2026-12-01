@@ -194,8 +194,8 @@ func TestSarosProfileTranslateArgs(t *testing.T) {
 	}
 }
 
-// TestAstroProfileSeeds: the ASTRO (PPSA21564) profile hands the translator its tier-1 seed list, the file it names exists
-// in the repository (the path is relative to the checkout, like the patch list), and no other title's profile has one.
+// TestAstroProfileSeeds: the ASTRO (PPSA21564, PPSA21567) profiles hand the translator its tier-1 seed list, the file it names exists
+// in the repository (the path is relative to the checkout, like the patch list), and the other titles' profiles have none.
 func TestAstroProfileSeeds(t *testing.T) {
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -218,12 +218,16 @@ func TestAstroProfileSeeds(t *testing.T) {
 		}
 		return ""
 	}
-	got := seedsArg("PPSA21564")
-	if got != "profiles/seeds/PPSA21564.seeds" {
-		t.Fatalf("PPSA21564 -seeds-from = %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(repo, got)); err != nil {
-		t.Errorf("the seed list the ASTRO profile names is missing: %v", err)
+	// Both ASTRO builds (US 01.007, EU 01.019) open the world map through code static discovery misses; a profile of
+	// that game without its seed list stalls 20 s+ after the logo on a cold tier-1 cache (v1.4.6 EU playtest).
+	for _, id := range []string{"PPSA21564", "PPSA21567"} {
+		got := seedsArg(id)
+		if got != "profiles/seeds/"+id+".seeds" {
+			t.Fatalf("%s -seeds-from = %q", id, got)
+		}
+		if _, err := os.Stat(filepath.Join(repo, got)); err != nil {
+			t.Errorf("the seed list the %s profile names is missing: %v", id, err)
+		}
 	}
 	for _, id := range []string{"PPSA07631", "PPSA28997", "syobon"} {
 		if s := seedsArg(id); s != "" {
@@ -276,7 +280,7 @@ func TestSpartaCronosProfilesTranslate(t *testing.T) {
 
 // TestAstroEUProfileGeneric: the ASTRO BOT EU build (PPSA21567, 01.019 from the USER's package) is a different eboot from
 // PPSA21564 01.007, so its profile carries none of the 01.007 address-keyed inputs (patch sites, physsub function
-// replacements, tier-1 seeds): only its own 01.019 files. Its physsub switches are exactly the 01.007 profile's (the
+// replacements, tier-1 seeds): only its own 01.019 files (its own seed list included: profiles/seeds/PPSA21567.seeds). Its physsub switches are exactly the 01.007 profile's (the
 // 01.019 table binds the same shims at the 01.019 addresses), never a switch 01.007 does not ship.
 func TestAstroEUProfileGeneric(t *testing.T) {
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
@@ -297,15 +301,15 @@ func TestAstroEUProfileGeneric(t *testing.T) {
 		if a == "-allow-unsupported" {
 			found = true
 		}
-		for _, bad := range []string{"-seeds-from", "PPSA21564"} {
+		for _, bad := range []string{"PPSA21564"} {
 			if strings.Contains(a, bad) {
 				t.Errorf("PPSA21567 translate arg %q carries a 01.007 address-keyed input (%s)", a, bad)
 			}
 		}
 	}
-	// Address-keyed inputs are allowed only as the 01.019 build's own files (patch profile, physsub table).
+	// Address-keyed inputs are allowed only as the 01.019 build's own files (patch profile, physsub table, seed list).
 	for i, a := range args {
-		if (a == "-hle-replace" || a == "-patches") && (i+1 >= len(args) || !strings.Contains(args[i+1], "PPSA21567")) {
+		if (a == "-hle-replace" || a == "-patches" || a == "-seeds-from") && (i+1 >= len(args) || !strings.Contains(args[i+1], "PPSA21567")) {
 			t.Errorf("PPSA21567 %s is not followed by a PPSA21567 (01.019) file: %v", a, args)
 		}
 	}
@@ -325,5 +329,75 @@ func TestAstroEUProfileGeneric(t *testing.T) {
 		if strings.HasPrefix(k, "NPS5_PHYS_") && p.Env[k] != v {
 			t.Errorf("PPSA21567 env lacks the 01.007 physsub switch %s=%s", k, v)
 		}
+	}
+}
+
+// TestPhyssubProfilesCarrySeeds: every profile of the ASTRO engine (it replaces the physics steppers through
+// profiles/funcrepl/<id>-physsub.json) also carries a tier-1 seed list whose `elf` guard names its input. The EU 01.019
+// profile was started from 01.007 without one, and its world map then translated code while the game ran
+// (a 20 s+ stall after the logo). A new build or region of the game must bring its own seeds.
+func TestPhyssubProfilesCarrySeeds(t *testing.T) {
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NPS5_PROFILES", "")
+	ents, err := os.ReadDir(filepath.Join(repo, "profiles"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range ents {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || e.IsDir() {
+			continue
+		}
+		p, _, err := LoadProfile("", id, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, err := p.Args(func(string) bool { return true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		physsub, seeds := false, ""
+		for i, a := range args {
+			if a == "-hle-replace" && i+1 < len(args) && strings.HasSuffix(args[i+1], "-physsub.json") {
+				physsub = true
+			}
+			if a == "-seeds-from" && i+1 < len(args) {
+				seeds = args[i+1]
+			}
+		}
+		if !physsub {
+			continue
+		}
+		n++
+		if seeds == "" {
+			t.Errorf("%s replaces the ASTRO physics steppers but has no -seeds-from (world-map tier-1 stall)", id)
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(repo, seeds))
+		if err != nil {
+			t.Errorf("%s: %v", id, err)
+			continue
+		}
+		guard, addrs := false, 0
+		for _, ln := range strings.Split(string(b), "\n") {
+			f := strings.Fields(ln)
+			switch {
+			case len(f) == 0 || strings.HasPrefix(f[0], "#"):
+			case f[0] == "elf" && len(f) == 2:
+				guard = true
+			default:
+				addrs++
+			}
+		}
+		if !guard || addrs == 0 {
+			t.Errorf("%s: seed list %s needs an elf guard and at least one address (guard %v, %d addresses)", id, seeds, guard, addrs)
+		}
+	}
+	if n < 2 {
+		t.Errorf("found %d ASTRO-engine profiles, want both builds (PPSA21564, PPSA21567)", n)
 	}
 }

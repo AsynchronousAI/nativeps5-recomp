@@ -7,7 +7,9 @@
             "-patches",
             "profiles/patches/PPSA21567.json",
             "-hle-replace",
-            "profiles/funcrepl/PPSA21567-physsub.json"
+            "profiles/funcrepl/PPSA21567-physsub.json",
+            "-seeds-from",
+            "profiles/seeds/PPSA21567.seeds"
         ]
     },
     "env": {

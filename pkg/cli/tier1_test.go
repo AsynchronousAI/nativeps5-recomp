@@ -342,25 +342,33 @@ func TestSeedsForElfGuard(t *testing.T) {
 	}
 }
 
-// The seed list the repository ships for ASTRO: three tier-1 entry points and the input they belong to, and the
-// translation stamp changes when the list does (a translation made without seeds is not reused).
+// The seed lists the repository ships for ASTRO (US 01.007 and EU 01.019): three tier-1 entry points each (the same
+// world-map code, moved by +0xb9d0 in 01.019) and the input they belong to.
 func TestShippedAstroSeeds(t *testing.T) {
-	p := filepath.Join("..", "..", "profiles", "seeds", "PPSA21564.seeds")
-	got, guards, err := readTier1SeedSet(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []uint64{0xadb4e5, 0xadb4f0, 0xadb570}
-	if len(got) != len(want) {
-		t.Fatalf("ASTRO seeds %x, want %x", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("ASTRO seeds %x, want %x", got, want)
+	for _, c := range []struct {
+		id    string
+		guard string
+		want  []uint64
+	}{
+		{"PPSA21564", "70d673f7c43edb18", []uint64{0xadb4e5, 0xadb4f0, 0xadb570}},
+		{"PPSA21567", "869427fee21bcf26", []uint64{0xae6eb5, 0xae6ec0, 0xae6f40}},
+	} {
+		p := filepath.Join("..", "..", "profiles", "seeds", c.id+".seeds")
+		got, guards, err := readTier1SeedSet(p)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if len(guards) != 1 || len(guards[0]) != 16 {
-		t.Errorf("ASTRO seeds must name their input: %v", guards)
+		if len(got) != len(c.want) {
+			t.Fatalf("%s seeds %x, want %x", c.id, got, c.want)
+		}
+		for i := range c.want {
+			if got[i] != c.want[i] {
+				t.Fatalf("%s seeds %x, want %x", c.id, got, c.want)
+			}
+		}
+		if len(guards) != 1 || guards[0] != c.guard {
+			t.Errorf("%s seeds must name their input %s: %v", c.id, c.guard, guards)
+		}
 	}
 }
 
