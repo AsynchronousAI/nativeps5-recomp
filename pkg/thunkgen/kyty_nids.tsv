@@ -119,3 +119,7 @@ MM4IZSEYytQ	libSceAgcDriver.prx	AgcDriverSetHsOffchipParam	KYTY
 XlNp7jzGiPo	libSceAgcDriver.prx	AgcDriverSetTFRing	KYTY
 -Ozn0F1AFRg	libSceVideoOut.prx	VideoOutDeleteFlipEvent	KYTY
 U46NwOiJpys	libSceVideoOut.prx	VideoOutSubmitFlip	KYTY
+GIIW2J37e70	libSceAgc.prx	AgcDcbSetIndexSize	KYTY
+IxYiarKlXxM	libSceAgc.prx	AgcDmaDataPatchSetDstAddressOrOffset	KYTY
+cdDRpqcFGbU	libSceAgc.prx	AgcDmaDataPatchSetSrcAddressOrOffsetOrImmediate	KYTY
+nApJjpKNBl4	libSceAgc.prx	AgcFuseShaderHalves	KYTY
