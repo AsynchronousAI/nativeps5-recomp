@@ -41,9 +41,21 @@ func List() ([]Record, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	var out []Record
+	dirs := []string{}
 	for _, e := range ents {
-		b, err := os.ReadFile(filepath.Join(SupportRoot(), e.Name(), "title.json"))
+		dirs = append(dirs, filepath.Join(SupportRoot(), e.Name()))
+	}
+	// titles whose directory lives in an APFS disk image on an exFAT/FAT/NTFS home (titleimage.go): mounted here
+	for _, id := range imageTitleIDs(SupportRoot()) {
+		if d, err := ResolveTitleDir(id, nil); err == nil {
+			dirs = append(dirs, d)
+		} else {
+			fmt.Fprintf(os.Stderr, "[nps5] %v\n", err)
+		}
+	}
+	var out []Record
+	for _, d := range dirs {
+		b, err := os.ReadFile(filepath.Join(d, "title.json"))
 		if err != nil {
 			continue
 		}
@@ -100,8 +112,7 @@ func Play(key string, env []string) error {
 	return fmt.Errorf("no built title %q (nps5 list)", key)
 }
 
-func writeRecord(t *Title, app, profile string) error {
-	d := TitleDir(t.ID)
+func writeRecord(d string, t *Title, app, profile string) error {
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return err
 	}

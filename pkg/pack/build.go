@@ -151,16 +151,13 @@ func Build(o Options) (string, error) {
 		logf("profile %s", profPath)
 	}
 
-	work := filepath.Join(TitleDir(t.ID), "build")
-	native := filepath.Join(work, "native")
-	if err := os.MkdirAll(work, 0o755); err != nil {
+	// on an exFAT/FAT/NTFS home the title directory lives in an APFS disk image on that drive (titleimage.go)
+	titleDir, err := ResolveTitleDir(t.ID, logf)
+	if err != nil {
 		return "", err
 	}
-	if fstype, _ := volumeInfo(work); fstype != "" {
-		if err := buildFSCheck(work, fstype, os.Getenv(BuildFSAllowEnv) == "1"); err != nil {
-			return "", err
-		}
-	}
+	work := filepath.Join(titleDir, "build")
+	native := filepath.Join(work, "native")
 	args, err := prof.Args(cli.SupportsFlag)
 	if err != nil {
 		return "", err
@@ -179,7 +176,7 @@ func Build(o Options) (string, error) {
 		_ = os.Remove(stampFile)
 		// before the translation, so everything after it works on the small copy (docs/reference/disk-space.md)
 		MaybeCompressGame(t, repo, DefaultZipEnv(o.Log))
-		if err := os.MkdirAll(TitleDir(t.ID), 0o755); err != nil {
+		if err := os.MkdirAll(titleDir, 0o755); err != nil {
 			return "", err
 		}
 		// the translator finds pkg/runtime relative to the working directory
@@ -211,7 +208,7 @@ func Build(o Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeRecord(t, app, prof.Name); err != nil {
+	if err := writeRecord(titleDir, t, app, prof.Name); err != nil {
 		return "", err
 	}
 	logf("built %s", app)
