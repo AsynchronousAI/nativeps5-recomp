@@ -2,3 +2,6 @@
 pkg/elfloader/known_names.txt.gz
 # Crash-report redaction test: its fake home folders are the input the report must rewrite to ~.
 tests/diag/diag_unit.c
+# exFAT/APFS-image unit tests: their mount points and home folders are made-up inputs the path logic is tested on; no real paths.
+pkg/pack/titleimage_test.go
+pkg/pack/buildfs_test.go
