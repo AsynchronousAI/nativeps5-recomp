@@ -73,9 +73,13 @@
 //       params (per shim x = a|b): "physsub.spring.x.nodes" = offset in *this of the node vector {begin, end};
 //       shared "physsub.spring.stride", ".pos", ".vel", ".fixed" (node layout). Without the nodes param nothing is read.
 //
+// NPS5_PHYS_LIVE_KEY=1 (default off): the live physics mode of a playtest (Kyty key 0 cycles clamp > split > clamp-noobj > off;
+// state file read by the world shim at a frame boundary, every NPS5_PHYS_LIVE_EVERY world steps); see nps5_physlive_logic.h.
+//
 // ASTRO BOT (PPSA21564 01.007): table in profiles/funcrepl/PPSA21564-physsub.json (passed by profiles/PPSA21564.json;
 // each entry is sha256-checked, so another build of the game is refused, as the patch profile is).
 #include "nps5_funcrepl.h"
+#include "nps5_physlive_logic.h"
 #include "nps5_physsub_logic.h"
 #include "nps5_thunk.h"
 #include "recomp_runtime.h"
@@ -84,7 +88,10 @@
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 static Nps5PhysCfg g_ps;
 static pthread_once_t g_ps_once = PTHREAD_ONCE_INIT;
@@ -160,7 +167,66 @@ static _Atomic uint64_t g_ps_calls[2], g_ps_steps[2], g_ps_split[2], g_ps_clampe
 static _Atomic uint32_t g_ps_maxdt_bits[2];
 static _Atomic uint64_t g_ps_last_log;
 
+// ---- NPS5_PHYS_LIVE_KEY=1: live physics mode (see nps5_physlive_logic.h) -------------------------------------------------------------------------
+static int g_pl_on;
+static unsigned g_pl_every = 15;
+static char g_pl_path[1024];
+static _Atomic int g_pl_mode =
+    NPS5_PL_ENV; // read by every shim (one relaxed load); written only by the world-step poll
+static atomic_flag g_pl_busy = ATOMIC_FLAG_INIT;
+static uint32_t g_pl_seq; // under g_pl_busy
+static int64_t g_pl_mt_s, g_pl_mt_ns, g_pl_sz = -1; // under g_pl_busy
+static _Thread_local int t_ps_attach_once_eff;
+
+static void pl_init(void) {
+    const char *e = getenv("NPS5_PHYS_LIVE_KEY");
+    g_pl_on = e && e[0] == '1' && e[1] == 0;
+    if (!g_pl_on) return;
+    double v = 15;
+    if (nps5_ps_num(getenv("NPS5_PHYS_LIVE_EVERY"), 1, 600, &v))
+        fprintf(stderr, "[physsub] W NPS5_PHYS_LIVE_EVERY: 1..600\n");
+    g_pl_every = (unsigned)v;
+    if (nps5_pl_path(g_pl_path, sizeof g_pl_path, getenv("NPS5_PHYS_LIVE_FILE"), getenv("TMPDIR"), (long)getpid())) {
+        fprintf(stderr, "[physsub] W NPS5_PHYS_LIVE_FILE: path too long, live mode off\n");
+        g_pl_on = 0;
+        return;
+    }
+    fprintf(stderr,
+            "[physsub] live mode key on: state file %s, checked every %u world steps (mode env until a key press)\n",
+            g_pl_path, g_pl_every);
+}
+
+// World step entry (outermost only), every g_pl_every steps: one stat(); the file is read only when its mtime / size changed.
+static void pl_poll(uint64_t wn) {
+    if (!g_pl_on || !nps5_pl_due(wn, g_pl_every)) return;
+    if (atomic_flag_test_and_set_explicit(&g_pl_busy, memory_order_acquire)) return; // another world thread is checking
+    struct stat st;
+    if (stat(g_pl_path, &st) == 0 &&
+        (st.st_mtimespec.tv_sec != g_pl_mt_s || st.st_mtimespec.tv_nsec != g_pl_mt_ns || st.st_size != g_pl_sz)) {
+        g_pl_mt_s = st.st_mtimespec.tv_sec, g_pl_mt_ns = st.st_mtimespec.tv_nsec, g_pl_sz = st.st_size;
+        char buf[256];
+        const int fd = open(g_pl_path, O_RDONLY | O_CLOEXEC);
+        const ssize_t n = fd >= 0 ? read(fd, buf, sizeof buf) : -1;
+        if (fd >= 0) close(fd);
+        uint32_t seq = 0;
+        int mode = NPS5_PL_ENV;
+        if (n > 0 && nps5_pl_parse(buf, (size_t)n, (long)getpid(), &seq, &mode) == 0) {
+            if (nps5_pl_take(seq, &g_pl_seq)) {
+                const int old = atomic_exchange_explicit(&g_pl_mode, mode, memory_order_relaxed);
+                fprintf(stderr, "[physsub] live mode -> %s (key, seq %u, was %s, world step %llu)\n",
+                        nps5_pl_name(mode), seq, nps5_pl_name(old), (unsigned long long)wn);
+            }
+        } else if (n >= 0)
+            fprintf(stderr,
+                    "[physsub] W live mode file %s not valid (seq=<n>, mode=clamp|split|clamp-noobj|off, pid=%ld): "
+                    "ignored\n",
+                    g_pl_path, (long)getpid());
+    }
+    atomic_flag_clear_explicit(&g_pl_busy, memory_order_release);
+}
+
 static void ps_init(void) {
+    pl_init();
     const int bad = nps5_ps_config(&g_ps, getenv("NPS5_PHYS_SUBSTEP"), getenv("NPS5_PHYS_SUBSTEP_HZ"),
                                    getenv("NPS5_PHYS_SUBSTEP_MAX"), getenv("NPS5_PHYS_SUBSTEP_CLOTH"),
                                    getenv("NPS5_PHYS_SUBSTEP_WORLD"), getenv("NPS5_PHYS_SUBSTEP_LOG"));
@@ -488,14 +554,18 @@ void nps5_physsub_world_step(GuestContext *ctx) {
     ps_save(ctx, &a);
     const float dt = a.xmm[0].f32[0];
     const uint64_t wn = atomic_fetch_add_explicit(&g_ps_world_n, 1, memory_order_relaxed);
+    if (t_ps_in_world == 0) pl_poll(wn); // a live mode switch happens here, before this frame's step: never mid-step
+    // this step's switches, fixed for the whole step (the live mode may change only at the next outermost entry)
+    const Nps5PlEff pe = nps5_pl_eff(atomic_load_explicit(&g_pl_mode, memory_order_relaxed), g_ps.on, g_ps.world,
+                                     g_ps_wclamp, g_ps_attach_once, 1);
     t_ps_in_world++;
     if (g_ps_bt && wn == g_ps_bt_at) {
         ps_bt_print(ctx, "world step", wn);
     }
-    const int clamp = g_ps.on && g_ps.world && g_ps_wclamp;
-    const int n = g_ps.on && g_ps.world && !clamp ? nps5_ps_steps(dt, g_ps.world_hz, g_ps.max) : 1;
+    const int clamp = pe.world && pe.wclamp;
+    float c = dt;
+    const int n = nps5_pl_world_plan(&pe, dt, g_ps.world_hz, g_ps.max, nps5_ps_steps, nps5_ps_clamp, &c);
     if (clamp) {
-        const float c = nps5_ps_clamp(dt, g_ps.world_hz);
         ps_call(ctx, &g_w_world, &a, c);
         if (c != dt) {
             atomic_fetch_add_explicit(&g_ps_wclamped, 1, memory_order_relaxed);
@@ -532,6 +602,7 @@ void nps5_physsub_world_step(GuestContext *ctx) {
         const uint64_t me = depth0 ? ps4_sync_guest_owner_id(ctx) : 0;
         t_ps_sub_n = n;
         t_ps_frame_dt = dt;
+        t_ps_attach_once_eff = pe.attach_once;
         for (int i = 0; i < n; i++) {
             const int last = i == n - 1;
             t_ps_sub_i = i;
@@ -607,7 +678,7 @@ void nps5_physsub_attach_step(GuestContext *ctx) {
     PsArgs a;
     ps_save(ctx, &a);
     float dt = a.xmm[0].f32[0];
-    if (g_ps_attach_once && t_ps_sub_n > 1 && t_ps_attach_depth == 0) {
+    if (t_ps_attach_once_eff && t_ps_sub_n > 1 && t_ps_attach_depth == 0) {
         if (t_ps_sub_i != 0) {
             atomic_fetch_add_explicit(&g_ps_attach_skipped, 1, memory_order_relaxed);
             SHIM_RETURN();
@@ -762,7 +833,8 @@ void nps5_physsub_cloth_step(GuestContext *ctx) {
     const float dt = a.xmm[0].f32[0];
     int n = 1;
     float step = dt;
-    if (g_ps.on && g_ps.cloth != NPS5_PS_CLOTH_OFF) {
+    if (g_ps.on && g_ps.cloth != NPS5_PS_CLOTH_OFF &&
+        atomic_load_explicit(&g_pl_mode, memory_order_relaxed) != NPS5_PL_OFF) { // live mode off: stock dt
         const uint8_t *self = (const uint8_t *)NPS5_G2H(ctx, a.rdi);
         const int posed = g_ps_cloth_skip && self && self[g_ps_cloth_skip - 1];
         if (!posed) {
@@ -1083,7 +1155,11 @@ static void dc_step(GuestContext *ctx, int slot) {
     ps_save(ctx, &a);
     float dt = a.xmm[0].f32[0], c = dt;
     atomic_fetch_add_explicit(&g_dc_calls[slot], 1, memory_order_relaxed);
-    if (g_dc_mask & (1ull << slot)) {
+    const int lm = atomic_load_explicit(&g_pl_mode, memory_order_relaxed); // live mode (NPS5_PHYS_LIVE_KEY=1), else env
+    const uint64_t mask = lm == NPS5_PL_ENV                    ? g_dc_mask
+                          : nps5_pl_eff(lm, 1, 1, 0, 0, 1).obj ? nps5_pl_obj_mask(g_dc_mask, PS_DC_NAMED)
+                                                               : 0;
+    if (mask & (1ull << slot)) {
         c = nps5_ps_clamp(dt, g_dc_hz[slot]);
         if (c != dt) {
             const uint64_t k = atomic_fetch_add_explicit(&g_dc_clamped[slot], 1, memory_order_relaxed) + 1;
