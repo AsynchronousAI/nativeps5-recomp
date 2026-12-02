@@ -5,7 +5,7 @@
 // update records whether a new owner engine step ran since its previous call (stale = no), and the particle contact info
 // records whether every system was updated after the latest owner step (bad = no). Layout (the table's params): world +0x8 ->
 // pinfo object (flag byte +0x668), +0x18 -> config (separate particle collide byte +0xcb), +0x88 -> particles (system list
-// +0xd0, int32 count +0xd8), +0x220 -> contacts.
+// +0xd0, int32 count +0xd8; +0xdc holds 5000, a count above the drain's limit), +0x220 -> contacts.
 #include "../ps5/src/ps5test.h"
 #include <stdint.h>
 
@@ -116,6 +116,7 @@ static void setup(World *x, int sep) {
     }
     AT(x->parts, 0xd0, Sys **) = x->list;
     AT(x->parts, 0xd8, int32_t) = 2;
+    AT(x->parts, 0xdc, int32_t) = 5000; // a count the drain refuses ("refused" in tools/physinner_test.sh)
 }
 static void us(const char *p, const char *k, double v) {
     t_str(p);

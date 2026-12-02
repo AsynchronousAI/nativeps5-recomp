@@ -170,6 +170,17 @@ static inline int nps5_ps_pupd_owner(int is_sim, int pcollide_path) { return is_
 static inline float nps5_ps_pupd_dt(float dt, int in_inner_world, int n) {
     return in_inner_world && n > 1 && dt > 0.0f && isfinite(dt) ? dt / (float)n : dt;
 }
+// The system list the inner drain updates, {systems, int32 count}: 1 = update cnt systems, 0 = none to update (count <= 0),
+// -1 = refused (the count is not readable, above 4096, or there is no list for a positive count).
+static inline int nps5_ps_pupd_list(int count_readable, int32_t cnt, uint64_t list) {
+    if (!count_readable) return -1;
+    if (cnt <= 0) return 0;
+    return cnt > 4096 || !list ? -1 : 1;
+}
+// The n the world step's own update calls are divided by after a split owner step of n sub-steps (t_ps_pu_n): n, or 0 (the
+// frame dt) when the step is not the owner or a drain of the split refused the list. Those earlier sub-steps then had no
+// update, so the own call keeps the frame dt (the model without the wrap) instead of dropping (n - 1) / n of it.
+static inline int nps5_ps_pupd_scale_n(int owner, int n, int refused) { return owner && !refused ? n : 0; }
 
 // ---- dtexec probes (default off, diagnostics only) ----------------------------------------------------------------------------------------
 // NPS5_PHYS_SUBSTEP_BT=1: one guest backtrace from the world shim (the virtual call chain from the main loop to the physics manager).

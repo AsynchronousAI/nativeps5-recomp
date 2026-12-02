@@ -51,7 +51,8 @@
 //       owner step but the last, the shim runs it for each system of the list {systems = *(particles + .pupd_list), count
 //       = int32 *(particles + .pupd_count)} with dt / n (before the particle contact info, as the world step orders them),
 //       and the world step's own call after the last sub-step gets dt / n too (the wrap scales it). So each engine sub-step
-//       is followed by its update and the frame's updates add up to the frame dt. With the wrap bound, the params
+//       is followed by its update and the frame's updates add up to the frame dt (a list the drain refuses, count above 4096
+//       or unreadable, leaves the world step's own call at the frame dt). With the wrap bound, the params
 //       physsub.inner.pupd_list / .pupd_count are required as well, else the inner split stays off.
 //       NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1 (opt-in): the world step is never split; a dt above 1/hz is clamped to 1/hz (one
 //       call, the engine simulates less than real time below hz fps, as the cloth clamp). The frame dt is NOT written back
@@ -143,7 +144,8 @@ static _Atomic uint64_t g_ps_inner_drain;
 // particle-system update (optional): offsets in the particles object (0 = not given), the wrap is bound; owner step's n on this thread
 static uint64_t g_pi_pu_list, g_pi_pu_count;
 static int g_pi_pu;
-static _Thread_local int t_ps_pu_n;
+// t_ps_pu_refused: a drain of the current owner split refused the system list (nps5_ps_pupd_scale_n)
+static _Thread_local int t_ps_pu_n, t_ps_pu_refused;
 static _Atomic uint64_t g_ps_inner_pu, g_ps_inner_pu_scaled;
 static _Atomic uint64_t g_ps_inner_frames, g_ps_inner_sim, g_ps_inner_sim_steps, g_ps_inner_pc, g_ps_inner_pc_steps;
 
@@ -640,11 +642,14 @@ static uint64_t ps_rd64(const GuestContext *ctx, uint64_t g) {
 }
 static PsWrap g_w_pupd = {.shim = "nps5_physsub_pupdate_step"};
 // The particle-system update for every system of the world's list, with dt (from the inner drain; bypasses the wrap's scaling).
-static void ps_inner_pupd(GuestContext *ctx, uint64_t parts, float dt) {
+// Returns 0 when it refused the list (nps5_ps_pupd_list), else 1.
+static int ps_inner_pupd(GuestContext *ctx, uint64_t parts, float dt) {
     const uint64_t list = ps_rd64(ctx, parts + g_pi_pu_list);
     const uint64_t cg = parts + g_pi_pu_count;
-    const int32_t cnt = cg + 4 <= ctx->mem_size ? *(const int32_t *)NPS5_G2H(ctx, cg) : 0;
-    if (!list || cnt <= 0 || cnt > 4096) return;
+    const int readable = cg + 4 <= ctx->mem_size;
+    const int32_t cnt = readable ? *(const int32_t *)NPS5_G2H(ctx, cg) : 0;
+    const int ok = nps5_ps_pupd_list(readable, cnt, list);
+    if (ok <= 0) return ok == 0;
     const uint64_t s_rsp = ctx->rsp, s_rip = ctx->rip;
     PsArgs b;
     ps_save(ctx, &b);
@@ -657,6 +662,7 @@ static void ps_inner_pupd(GuestContext *ctx, uint64_t parts, float dt) {
     }
     ctx->rsp = s_rsp;
     ctx->rip = s_rip;
+    return 1;
 }
 // After an inner engine step that is not the last: what the world step does with that step's results before the next one
 // (see NPS5_PHYS_SUBSTEP_INNER above). pinfo: run the particle-system updates (when bound) with sub, then the particle
@@ -666,7 +672,7 @@ static void ps_inner_drain(GuestContext *ctx, int pinfo, int contacts, float sub
     if (!w) return;
     if (pinfo && g_pi_pu) {
         const uint64_t parts = ps_rd64(ctx, w + g_pi_particles);
-        if (parts) ps_inner_pupd(ctx, parts, sub);
+        if (parts && !ps_inner_pupd(ctx, parts, sub)) t_ps_pu_refused = 1;
     }
     if (pinfo) {
         const uint64_t parts = ps_rd64(ctx, w + g_pi_particles);
@@ -700,6 +706,7 @@ static void ps_inner_split(GuestContext *ctx, PsWrap *w, int fix_dt, _Atomic uin
         ps_call(ctx, w, &a, dt);
     } else {
         const float sub = dt / (float)n;
+        t_ps_pu_refused = 0;
         for (int i = 0; i < n; i++) {
             ps_call(ctx, w, &a, sub);
             if (i == n - 1) break;
@@ -709,7 +716,8 @@ static void ps_inner_split(GuestContext *ctx, PsWrap *w, int fix_dt, _Atomic uin
                 ps_inner_drain(ctx, 1, 0, sub);
         }
         // the owner step of the particle-system update: the world step's own update call after this split gets dt / n
-        if (nps5_ps_pupd_owner(fix_dt, ps_inner_pcollide_path(ctx))) t_ps_pu_n = n;
+        if (nps5_ps_pupd_owner(fix_dt, ps_inner_pcollide_path(ctx)))
+            t_ps_pu_n = nps5_ps_pupd_scale_n(1, n, t_ps_pu_refused);
         atomic_fetch_add_explicit(calls, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(steps, (uint64_t)n, memory_order_relaxed);
         if (fix_dt && g_ps_dtfix) {

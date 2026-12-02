@@ -261,6 +261,19 @@ int main(void) {
             tot += nps5_ps_pupd_dt(dt, 1, n);
             CHECK(fabsf(tot - dt) < 1e-6f, "pupd total n=%d: %g", n, (double)tot);
         }
+        // the drain's system list: refused when the count is unreadable, above 4096, or has no list; none when count <= 0
+        CHECK(nps5_ps_pupd_list(1, 2, 0x1000) == 1 && nps5_ps_pupd_list(1, 4096, 0x1000) == 1, "pupd list ok");
+        CHECK(nps5_ps_pupd_list(1, 0, 0x1000) == 0 && nps5_ps_pupd_list(1, -3, 0) == 0, "pupd list empty");
+        CHECK(nps5_ps_pupd_list(0, 2, 0x1000) == -1 && nps5_ps_pupd_list(1, 4097, 0x1000) == -1 &&
+                  nps5_ps_pupd_list(1, 2, 0) == -1,
+              "pupd list refused");
+        // a refused drain leaves the own call at the frame dt: the frame's updates still add up to dt (one call, no lost time)
+        for (int n = 2; n <= 8; n++) {
+            const float dt = 0.1f;
+            CHECK(nps5_ps_pupd_scale_n(1, n, 0) == n && nps5_ps_pupd_scale_n(0, n, 0) == 0, "pupd scale n=%d", n);
+            const int m = nps5_ps_pupd_scale_n(1, n, 1);
+            CHECK(m == 0 && nps5_ps_pupd_dt(dt, 1, m) == dt, "pupd refused drain n=%d: scale %d", n, m);
+        }
     }
     if (fails) {
         printf("physsub_unit: %d FAILED\n", fails);

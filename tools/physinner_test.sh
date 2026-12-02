@@ -2,8 +2,9 @@
 # End-to-end test of the [physsub] inner split (NPS5_PHYS_SUBSTEP_INNER=1) with the particle-system update wrap
 # (nps5_physsub_pupdate_step) on a synthetic program (tests/physsub/t_physinner.c): its world_step / sim_step / pcollide_step /
 # pupd are wrapped, the consumers are named by params; the program is translated, built and run (tools/run_sandboxed.sh only)
-# with the split off, whole-step, inner, inner without the update wrap (the model before it existed), and with the wrap but
-# without its params (refused: whole-step split). Needs the payload SDK and clang (as tools/physsub_test.sh).
+# with the split off, whole-step, inner, inner without the update wrap (the model before it existed), a system count the drain
+# refuses (the own calls keep the frame dt), and with the wrap but without its params (refused: whole-step split). Needs the
+# payload SDK and clang (as tools/physsub_test.sh).
 #   tools/physinner_test.sh [--timeout SECS]
 # Nothing but the arm64 output of this repo's translator is executed.
 set -u
@@ -65,6 +66,12 @@ else fail=1; fi
 # sub-steps sees systems not updated after their step (pinfo_bad = 2 systems x 3 frames)
 if build nopupd "{\"name\":\"t_physinner\",\"funcs\":[ $W, $S, $P ],\"params\":[ $T, $C, $I, $OFFS ]}"; then
   check nopupd inner "NPS5_PHYS_SUBSTEP=1 NPS5_PHYS_SUBSTEP_INNER=1" "inner split on" w0_sim_calls=7 w0_pupd_calls=8 w0_pinfo_bad=6 w1_pc_calls=7 w1_pupd_calls=8 w1_pinfo_bad=6
+else fail=1; fi
+# a count the drain refuses (above 4096): no drained updates, so the world step's own calls keep the frame dt (the model
+# before the wrap: stale contact info, but the frame's updates still add up to the frame dt instead of dt / n)
+PUR='{"key":"physsub.inner.pupd_list","value":"0xd0"},{"key":"physsub.inner.pupd_count","value":"0xdc"}'
+if build refused "{\"name\":\"t_physinner\",\"funcs\":[ $W, $S, $P, $U ],\"params\":[ $T, $C, $I, $OFFS, $PUR ]}"; then
+  check refused inner "NPS5_PHYS_SUBSTEP=1 NPS5_PHYS_SUBSTEP_INNER=1" "particle-system update modelled" w0_sim_calls=7 w0_pupd_calls=8 w0_pupd_sum_us=~320000 w0_pinfo_bad=6 w1_pc_calls=7 w1_pupd_calls=8 w1_pupd_sum_us=~320000 w1_pinfo_bad=6
 else fail=1; fi
 # the update wrap bound without its params: the inner split refuses (whole-step split kept), so nothing is modelled wrongly
 if build noparams "{\"name\":\"t_physinner\",\"funcs\":[ $W, $S, $P, $U ],\"params\":[ $T, $C, $I, $OFFS ]}"; then
