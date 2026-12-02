@@ -65,6 +65,13 @@ int nps5_patchdata_apply(uint8_t *bias, uint64_t guest_lo, uint64_t guest_hi) {
                 bad = 1;
                 break;
             }
+            // pd_write32 unprotects one page: an unaligned word could straddle two (the profile loader refuses it too)
+            if (v->site & 3) {
+                fprintf(stderr, "[ps4-settings] patch %s: table word 0x%llx is not 4-byte aligned: nothing written\n",
+                        d->key, (unsigned long long)v->site);
+                bad = 1;
+                break;
+            }
             memcpy(&cur, bias + v->site, 4);
             if (cur != own && cur != want) {
                 fprintf(stderr, "[ps4-settings] patch %s: table word 0x%llx holds %u, not %u: nothing written\n",

@@ -145,6 +145,31 @@ int main(int argc, char **argv) {
 		"-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("clang: %v\n%s", err, out)
 	}
+	// A table word whose site is not 4-byte aligned (the profile loader refuses one; the runtime refuses it too): the same table with
+	// the second site moved by 2 is compiled into a second program.
+	tsrc, err := os.ReadFile(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := "0x"+strconv.FormatUint(0x7208+replBias, 16), "0x"+strconv.FormatUint(0x720a+replBias, 16)
+	if !strings.Contains(string(tsrc), from) {
+		t.Fatalf("table lacks %s", from)
+	}
+	utable := filepath.Join(dir, "unaligned_table.c")
+	if err := os.WriteFile(utable, []byte(strings.Replace(string(tsrc), from, to, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ubin := filepath.Join(dir, "tu")
+	if out, err := exec.Command("clang", "-Wall", "-Werror", "-I"+core, main, utable, filepath.Join(core, "nps5_patches.c"), filepath.Join(core, "nps5_patchdata.c"),
+		"-o", ubin).CombinedOutput(); err != nil {
+		t.Fatalf("clang: %v\n%s", err, out)
+	}
+	ucmd := exec.Command(ubin, "1", "plain")
+	ucmd.Env = append(os.Environ(), "NPS5_TEST_UPSCALING=p720")
+	uout, _ := ucmd.CombinedOutput()
+	if s := string(uout); !strings.Contains(s, "is not 4-byte aligned: nothing written") || !strings.Contains(s, "words 1920 2432 1080 1368") {
+		t.Errorf("unaligned site was not refused:\n%s", s)
+	}
 	for _, m := range []struct {
 		env, mode string
 		opt       int
