@@ -95,7 +95,7 @@ void shim_psml_mfsr2_initialize(GuestContext *ctx) {
 }
 void shim_psml_mfsr2_not_initialized(GuestContext *ctx) { RET32(ctx, (int32_t)0x8a8a0001u); }
 
-// ---- libScePsml base API (PSSR 1 upscaler, PS5 Pro only; PPSA21567) ------------------------------------
+// ---- libScePsml base API (PSSR 1 upscaler, PS5 Pro only) ------------------------------------
 // Behaviour as upstream KytyPS5 (GPL-2.0, src/libs/libPsml.cpp, namespace LibPsml) on a base console: Initialize
 // answers NOT_TRINITY_MODE (0x8a810012) outside Pro ("trinity") mode, every other entry NOT_INITIALIZED (0x8a810001)
 // (the context calls through CheckContext), so the title keeps its base-PS5 path. Bound by NID.

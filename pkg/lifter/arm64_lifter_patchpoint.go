@@ -22,8 +22,8 @@ const PatchFlagsSymbol = "_nps5_guest_patch_flags"
 //
 // GuardReg (a host 64-bit register name, "" = none) makes a guard site instead: with the flag byte
 // non-zero the branch is never taken while that guest register is zero, and is the game's own
-// branch otherwise (the Havok "missing contact shape" guard of ASTRO BOT 01.019: the contact path
-// is entered only when the shape pointer is not NULL). Always is false for a guard site.
+// branch otherwise (a NULL guard: the path behind the branch, which dereferences the register, is
+// entered only when it is not NULL). Always is false for a guard site.
 type PatchSite struct {
 	Slot     int
 	Always   bool

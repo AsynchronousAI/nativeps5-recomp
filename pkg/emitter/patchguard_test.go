@@ -11,9 +11,8 @@ import (
 	"ps4-recomp/pkg/lifter"
 )
 
-// Sites of the ASTRO BOT 01.019 ports (synthetic image, the shapes only): a guarded conditional branch
-// (vucomiss xmm6, xmm7 ; jb +0x13a at 0x7004: the Havok contact path) and an override on an add
-// (add r14d, [rbx+0x8] at 0x8000: the dynamic-resolution level).
+// Synthetic image, the two site shapes: a guarded conditional branch (vucomiss xmm6, xmm7 ; jb +0x13a
+// at 0x7004, guarding a path that dereferences r15) and an override on an add (add r14d, [rbx+0x8] at 0x8000).
 var guardImg = map[uint64][]byte{
 	0x7000: {0xc5, 0xf8, 0x2e, 0xf7, 0x0f, 0x82, 0x3a, 0x01, 0x00, 0x00},
 	0x8000: {0x44, 0x03, 0x73, 0x08},
@@ -30,13 +29,13 @@ func guardProfile(ps ...Patch) *PatchProfile {
 }
 
 func guardPatch() Patch {
-	return Patch{Key: "havok_contact_guard", Title: "Havok contact guard", On: "On", Off: "Off", Default: true,
+	return Patch{Key: "null_guard", Title: "NULL guard", On: "On", Off: "Off", Default: true,
 		Sites: []PatchSite{{Addr: "0x7004", Bytes: "0f823a010000", Op: PatchBranchNeverIfZero, Reg: "r15"}}}
 }
 
 func levelPatch() Patch {
-	return Patch{Key: "dynres", Title: "Resolution", Description: "d", DefaultOption: "fixed",
-		Options: []PatchOption{{Name: "game", Label: "Game"}, {Name: "fixed", Label: "Fixed 1080p"}},
+	return Patch{Key: "level", Title: "Level", Description: "d", DefaultOption: "fixed",
+		Options: []PatchOption{{Name: "game", Label: "Game"}, {Name: "fixed", Label: "Fixed"}},
 		Sites:   []PatchSite{{Addr: "0x8000", Bytes: "44037308", Op: PatchOverride, KeepNegative: true, Values: []string{"keep", "0"}}}}
 }
 

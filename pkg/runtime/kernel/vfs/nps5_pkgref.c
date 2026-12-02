@@ -2,7 +2,7 @@
 //
 // Helper-process pool for package-backed files: see nps5_pkgref.h.
 //
-// Locks (review gta-pkgvfs2, 2026-11-28): g_init_mu (pool setup, taken alone), Helper.mu (one per helper process: held
+// Locks (review 2026-11-28): g_init_mu (pool setup, taken alone), Helper.mu (one per helper process: held
 // for exactly one request/reply exchange on its pipes), g_tab_mu (the client file table: a leaf, held for a few
 // instructions, also under Helper.mu), g_pool_mu (payload buffers: a leaf), g_spawn_mu (pipe creation + spawn: under
 // Helper.mu only). No caller memory is ever touched while any of these is held: the payload is read into a pooled
@@ -36,8 +36,8 @@ extern char **environ;
 #define PR_MAX_FILES 65536
 #define PR_DEF_TIMEOUT_SEC 30
 #define PR_POOL_KEEP 4
-// Block cache per helper when NPS5_PKG_CACHE_MIB is not set (the helper's own default is 128). Measured on the 216 GB
-// package (review gta-pkgvfs2): a helper is about 162 MiB before any read (its block index) + the cache + ~40 MiB;
+// Block cache per helper when NPS5_PKG_CACHE_MIB is not set (the helper's own default is 128). Measured on a 216 GB
+// package: a helper is about 162 MiB before any read (its block index) + the cache + ~40 MiB;
 // 32 MiB keeps the default pool of 2 under 512 MiB, and 128 gave no measurable hit-rate gain for random 4 KiB reads.
 #define PR_DEF_CACHE_MIB "32"
 

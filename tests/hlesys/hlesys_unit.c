@@ -909,7 +909,7 @@ static int check_wav(const char *wav) {
 static void test_misc(void) {
   reset_regs(); CALL(shim_sceKernelIsTrinityMode); CHECK(RAX32 == 0);
   // libScePsml on a base PS5 (KytyPS5 libPsml.cpp): base API Initialize = NOT_TRINITY_MODE, the rest NOT_INITIALIZED;
-  // Mfsr2 Initialize = NOT_AVAILABLE, the rest NOT_INITIALIZED (PPSA21567 / PPSA07631)
+  // Mfsr2 Initialize = NOT_AVAILABLE, the rest NOT_INITIALIZED
   reset_regs();
   CALL(shim_psml_initialize);
   CHECK(RAX32 == 0x8a810012u);

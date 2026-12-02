@@ -166,7 +166,7 @@ func init() {
 		CanonicalShims[nid] = "shim_psml_mfsr2_not_initialized"
 	}
 	// libScePsml base API (PSSR 1, Pro only) by NID: Initialize, then every other entry of the KytyPS5 libPsml.cpp
-	// table (the names are not in our NID table). ASTRO BOT EU 01.019 (PPSA21567) imports 13 of them.
+	// table (the names are not in our NID table). A title seen in practice imports 13 of them.
 	CanonicalShims[psmlInitializeNID] = "shim_psml_initialize"
 	for _, nid := range psmlNotInitializedNIDs {
 		CanonicalShims[nid] = "shim_psml_not_initialized"

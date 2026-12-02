@@ -129,7 +129,7 @@ func TestAstroStubsDefinedAndBound(t *testing.T) {
 }
 
 // libScePsml base API (PSSR 1): every NID of the KytyPS5 table binds by NID, Initialize to the not-trinity shim and the
-// rest to the not-initialized shim; the 13 NIDs ASTRO BOT EU 01.019 (PPSA21567) imports are all covered (they were
+// rest to the not-initialized shim; the 13 NIDs seen imported by a title are all covered (they were
 // bound to the abort stub before); the Mfsr2 (PSSR 2) bindings are unchanged.
 func TestHlesysPsmlBaseNIDs(t *testing.T) {
 	if got, ok := LookupShim(psmlInitializeNID + "#A#B"); !ok || got != "shim_psml_initialize" {
@@ -148,11 +148,11 @@ func TestHlesysPsmlBaseNIDs(t *testing.T) {
 			t.Errorf("Psml NID %s -> %q,%v", nid, got, ok)
 		}
 	}
-	astroEU := []string{"+2KpvixvL6E", "3WVD91e12ZQ", "AHalTX9wFZY", "ArakEpzsZo0", "FSGaTQze0UY", "GHna9-DvnUk", "GJY0MvuTcs8",
+	seenImports := []string{"+2KpvixvL6E", "3WVD91e12ZQ", "AHalTX9wFZY", "ArakEpzsZo0", "FSGaTQze0UY", "GHna9-DvnUk", "GJY0MvuTcs8",
 		"JaLBe0P3jSU", "LXq+6mIxpCw", "RUNLFro+qok", "eWoKNeB6V-k", "gxv3i+MTEzU", "jEevBXmagOQ"}
-	for _, nid := range astroEU {
+	for _, nid := range seenImports {
 		if got, ok := LookupShim(nid + "#A#B"); !ok || !strings.HasPrefix(got, "shim_psml_") || strings.Contains(got, "mfsr2") {
-			t.Errorf("PPSA21567 import %s -> %q,%v", nid, got, ok)
+			t.Errorf("seen import %s -> %q,%v", nid, got, ok)
 		}
 	}
 	if got, _ := LookupShim("o+NM86gEwFE#A#B"); got != "shim_psml_mfsr2_initialize" {

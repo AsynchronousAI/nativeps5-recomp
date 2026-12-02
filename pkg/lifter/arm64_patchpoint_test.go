@@ -259,8 +259,8 @@ func TestPatchGuardText(t *testing.T) {
 	}
 }
 
-// A patch point on a branch that consumes raw FCMP flags (fused vucomiss ; jb with a local target, the
-// ASTRO BOT 01.019 Havok contact site) is the fused lowering plus the flag-neutral prefix; without the
+// A patch point on a branch that consumes raw FCMP flags (fused vucomiss ; jb with a local target, a
+// NULL-guard site seen in practice) is the fused lowering plus the flag-neutral prefix; without the
 // site the text is unchanged.
 func TestPatchPointOnFusedFpBranch(t *testing.T) {
 	const entry = 0x70000

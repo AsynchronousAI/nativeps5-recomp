@@ -77,7 +77,7 @@ func (l *Arm64Lifter) liftFpRawConsumer(inst disasm.Instruction, nextPC uint64, 
 	target := uint64(int64(nextPC) + int64(rel))
 	lines = append(lines, l.exitFlags(inst)...)
 	if ps, ok := l.patchSites[inst.Address]; ok {
-		// A patch point on a fused branch (ASTRO BOT 01.019 Havok guard: vucomiss ; jb): the prefix
+		// A patch point on a fused branch (a NULL-guard site: vucomiss ; jb): the prefix
 		// leaves NZCV alone, so the raw FCMP flags still decide the branch when it is not forced.
 		pp, err := l.patchPointPrefix(inst, nextPC, fn, ps)
 		if err != nil {

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// nps5 build must fail loudly when the folder cannot be built (astroeu 2026-12-01 report: "no eboot.bin" with exit 0).
+// nps5 build must fail loudly when the folder cannot be built (a report of "no eboot.bin" with exit 0).
 func TestReadTitleRefusesUnbuildableFolders(t *testing.T) {
 	cases := []struct {
 		name  string

@@ -54,7 +54,7 @@ func TestPatchOverrideTarget(t *testing.T) {
 		{"8a03", false},       // mov al, [rbx]
 		{"b878563412", false}, // mov eax, imm (a "value" site)
 		{"0303", true},        // add eax, [rbx] (allowed with keep_negative only: PatchOverrideAddOK)
-		{"44037308", true},    // add r14d, [rbx+0x8] (ASTRO BOT 01.019 dynamic-resolution level)
+		{"44037308", true},    // add r14d, [rbx+0x8]
 		{"4801c8", false},     // add rax, rcx (64-bit)
 		{"8903", false},       // mov [rbx], eax
 	} {

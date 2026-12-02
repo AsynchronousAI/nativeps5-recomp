@@ -63,7 +63,7 @@ func TestPhyssubTableWrapsEveryNamedDtclampSlot(t *testing.T) {
 	}
 }
 
-// The 01.019 table (ASTRO BOT EU, PPSA21567): its own addresses (none of the 01.007 ones), every shim defined in the
+// The 01.019 table (PPSA21567): its own addresses (none of the 01.007 ones), every shim defined in the
 // runtime, the cloth step wrapped with its posed-cloth skip flag (cmp byte [rdi+0x195],0 at the entry of 01.019's
 // ApCloth::Step too; the AstroHybrid 01.019 cloth dt clamp, ours via the cloth shim), and the title profile loads it.
 func TestPhyssubTable0119(t *testing.T) {

@@ -382,7 +382,7 @@ int main(void) {
         E.src = src0;
         G_STUB = NULL;
     }
-    // the built-in table: both ASTRO versions carry the same fix, each for its own level file
+    // the built-in table: both versions of the title carry the same fix, each for its own level file
     {
         const nps5_lf_entry *jp = NULL, *eu = NULL;
         for (size_t i = 0; i < sizeof nps5_lf_table / sizeof nps5_lf_table[0]; i++) {
