@@ -26,8 +26,9 @@ var absoluteAllowed = map[string]bool{
 	"PS4RECOMP_DATA_DIR":     true,
 }
 
-// systemPrefixes are absolute paths of the operating system, the same on every Mac.
-var systemPrefixes = []string{"/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/dev/", "/private/var/", "/var/"}
+// systemPrefixes are absolute paths of the operating system, the same on every Mac. /var and /private/var are not
+// here: per-user temporary folders (/var/folders/...) live there and differ per machine.
+var systemPrefixes = []string{"/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/dev/"}
 
 // absolutePath reports the first element of a colon-separated value that is an absolute path outside the
 // operating system's folders ("" when none): such a value would tie the .app to the machine that built it.
@@ -87,14 +88,15 @@ func ReadLaunchEnv(path string) ([]string, error) {
 	return lines, nil
 }
 
-// kytyLibFromEnv is NPS5_KYTY_GPU_LIB: "" when unset, an error when it names a file that is not there.
+// kytyLibFromEnv is NPS5_BUILD_KYTY_LIB, an opt-in that only the packer sets (NPS5_KYTY_GPU_LIB is exported by
+// scripts/nps5-env.sh in every shell and must not switch `nps5 build` to Kyty): "" when unset, an error when it names a file that is not there.
 func kytyLibFromEnv() (string, error) {
-	p := os.Getenv("NPS5_KYTY_GPU_LIB")
+	p := os.Getenv("NPS5_BUILD_KYTY_LIB")
 	if p == "" {
 		return "", nil
 	}
 	if !fileExists(p) {
-		return "", fmt.Errorf("NPS5_KYTY_GPU_LIB=%s: no such file (build it with scripts/build.sh kyty, or unset the variable for an AnyPS5-only .app)", p)
+		return "", fmt.Errorf("NPS5_BUILD_KYTY_LIB=%s: no such file (build it with scripts/build.sh kyty, or unset the variable for an AnyPS5-only .app)", p)
 	}
 	return p, nil
 }

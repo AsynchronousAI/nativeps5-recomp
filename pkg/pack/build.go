@@ -133,7 +133,7 @@ func Build(o Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// NPS5_KYTY_GPU_LIB: bundle KytyPS5's GPU library and run the .app with it. NPS5_LAUNCH_ENV_FILE: the
+	// NPS5_BUILD_KYTY_LIB: bundle KytyPS5's GPU library and run the .app with it. NPS5_LAUNCH_ENV_FILE: the
 	// environment the nativeps5 runner composes for the title, added to launch.env.
 	if kit.KytyLib, err = kytyLibFromEnv(); err != nil {
 		return "", err

@@ -121,7 +121,7 @@ func TestReadLaunchEnvNamesTheFile(t *testing.T) {
 }
 
 func TestKytyLibFromEnv(t *testing.T) {
-	t.Setenv("NPS5_KYTY_GPU_LIB", "")
+	t.Setenv("NPS5_BUILD_KYTY_LIB", "")
 	if p, err := kytyLibFromEnv(); p != "" || err != nil {
 		t.Errorf("unset: %q %v", p, err)
 	}
@@ -129,11 +129,11 @@ func TestKytyLibFromEnv(t *testing.T) {
 	if err := os.WriteFile(lib, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NPS5_KYTY_GPU_LIB", lib)
+	t.Setenv("NPS5_BUILD_KYTY_LIB", lib)
 	if p, err := kytyLibFromEnv(); p != lib || err != nil {
 		t.Errorf("set: %q %v", p, err)
 	}
-	t.Setenv("NPS5_KYTY_GPU_LIB", filepath.Join(t.TempDir(), "nope.dylib"))
+	t.Setenv("NPS5_BUILD_KYTY_LIB", filepath.Join(t.TempDir(), "nope.dylib"))
 	if _, err := kytyLibFromEnv(); err == nil {
 		t.Error("a missing library was accepted")
 	}
@@ -150,9 +150,21 @@ func TestAbsolutePath(t *testing.T) {
 		"/srv/games/x":               "/srv/games/x",
 		"${SUPPORT}/a:/srv/b":        "/srv/b",
 		"https://example.org/x":      "",
+		"/var/folders/ab/cd/T/x":     "/var/folders/ab/cd/T/x", // a per-user temp folder is machine-specific
+		"/private/var/folders/ab/T":  "/private/var/folders/ab/T",
 	} {
 		if got := absolutePath(in); got != want {
 			t.Errorf("absolutePath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// scripts/nps5-env.sh exports NPS5_KYTY_GPU_LIB in every shell: it alone must not make `nps5 build` bundle Kyty,
+// whether the file exists or not.
+func TestKytyLibNotFromSessionVariable(t *testing.T) {
+	t.Setenv("NPS5_BUILD_KYTY_LIB", "")
+	t.Setenv("NPS5_KYTY_GPU_LIB", filepath.Join(t.TempDir(), "nope.dylib"))
+	if p, err := kytyLibFromEnv(); p != "" || err != nil {
+		t.Errorf("NPS5_KYTY_GPU_LIB alone selected a library: %q %v", p, err)
 	}
 }

@@ -22,7 +22,7 @@ type Toolkit struct {
 	AnyPS5Libs string // AnyPS5 build-arm64/core/libs/libs/unpatched (the .prx and libnps5_gpu.dylib)
 	KKICD      string // KosmicKrisp libvulkan_kosmickrisp.dylib
 	Vulkan     string // Vulkan loader
-	KytyLib    string // optional: KytyPS5's kyty_gpu.dylib (NPS5_KYTY_GPU_LIB); bundled, and the .app then runs NPS5_GPU=kyty
+	KytyLib    string // optional: KytyPS5's kyty_gpu.dylib (NPS5_BUILD_KYTY_LIB); bundled, and the .app then runs NPS5_GPU=kyty
 }
 
 // bundleInput is everything assemble needs.
