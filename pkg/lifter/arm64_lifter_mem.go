@@ -102,6 +102,45 @@ var (
 	rewriteRefRe = regexp.MustCompile(`\[x28,\s*(x\d+)\]`)
 )
 
+// moffsAbsolute recognises the MOV forms whose memory operand is an absolute 64-bit address (the
+// moffs forms: opcodes A0-A3). The other operand is always the accumulator (a REX prefix selects
+// the operand size; it does not move the accumulator to R8-R15) and there is no ModRM byte, so
+// x86asm reports the operand as a Mem with no base, no index and no scale, and Disp is the whole
+// encoded offset. In 64-bit mode that offset is 8 bytes wide whatever the operand size is (a
+// 32-bit `mov eax, [abs]` consumes 8 offset bytes too), so the guest address is the unsigned
+// Disp, including the addresses beyond 2^31 and beyond 2^32 a 32-bit Disp cannot carry. The
+// address-size prefix makes the offset 4 bytes wide and unsupportedAddressing rejects the whole
+// instruction (inst.AddrSize == 32 here refuses it too, so a later change to that guard cannot
+// turn it into a wrong address). pkg/guestmem counts the same forms when it looks for hardcoded
+// addresses, which is what keeps base mode selected for a title addressing the carveout this way.
+// The returned bool is false for the absolute form that *does* have a ModRM byte (a SIB with no
+// base and no index, `mov r8, [disp32]`): computeEffAddr already computes that as an absolute
+// address, and it is not a moffs.
+func moffsAbsolute(inst x86asm.Inst) (x86asm.Mem, uint64, bool) {
+	if inst.Op != x86asm.MOV || inst.AddrSize == 32 {
+		return x86asm.Mem{}, 0, false
+	}
+	switch inst.Opcode >> 24 {
+	case 0xa0, 0xa1, 0xa2, 0xa3:
+	default:
+		return x86asm.Mem{}, 0, false
+	}
+	var mem x86asm.Mem
+	seen := 0
+	for _, a := range inst.Args {
+		if a == nil {
+			break
+		}
+		if m, ok := a.(x86asm.Mem); ok {
+			mem, seen = m, seen+1
+		}
+	}
+	if seen != 1 || mem.Base != 0 || mem.Index != 0 || mem.Scale != 0 || mem.Segment == x86asm.GS {
+		return x86asm.Mem{}, 0, false
+	}
+	return mem, uint64(mem.Disp), true
+}
+
 // RewriteGuestMem converts hand-written asm text (the runtime trampolines) from base form to the
 // current address mode. In base mode it returns the text unchanged.
 func (l *Arm64Lifter) RewriteGuestMem(text string) string {
@@ -144,6 +183,25 @@ func (l *Arm64Lifter) memOperand(mem x86asm.Mem, nextPC uint64, scratch string, 
 		}
 	}
 	return l.gm(scratch), computeEffAddr(mem, nextPC, scratch)
+}
+
+// memOperandAbs is memOperand for a memory operand whose guest address is an absolute constant
+// encoded in the instruction (moffsAbsolute): no base register, no index, nothing to compute. The
+// access keeps the shape every other guest access has, so the base bias is applied exactly once,
+// at the access ([x28, scratch] in base mode), and the TSO pass sees a guest access at a
+// translate-time constant address (constAddr reads the movz/movk chain back).
+func (l *Arm64Lifter) memOperandAbs(addr uint64, seg x86asm.Reg, scratch string) (string, []string) {
+	if seg != x86asm.FS {
+		return l.gm(scratch), loadImm64(scratch, addr)
+	}
+	// FS:[abs]: the FS base plus the offset, in the shape computeEffAddr uses for fs:[disp].
+	if addr == 0 {
+		return l.gm(scratch), []string{fmt.Sprintf("    mov %s, x27", scratch)}
+	}
+	if addr <= 4095 {
+		return l.gm(scratch), []string{fmt.Sprintf("    add %s, x27, #%d", scratch, addr)}
+	}
+	return l.gm(scratch), append(loadImm64(scratch, addr), fmt.Sprintf("    add %s, x27, %s", scratch, scratch))
 }
 
 func isStackBase(r x86asm.Reg) bool {

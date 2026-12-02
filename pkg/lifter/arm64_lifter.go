@@ -561,9 +561,11 @@ func defMemSz(inst disasm.Instruction) int {
 // therefore trap instead of accessing a wrong address. None occurs in TLOU or U4 (CUSA00557,
 // CUSA04529):
 //   - the address-size prefix (addr32): the address would have to wrap at 4 GiB;
-//   - MOV with a 64-bit absolute address (moffs, opcodes A0-A3): x86asm reports it like a
-//     RIP-relative operand and the displacement does not fit the 32-bit path;
 //   - GS: the guest GS base is not kept anywhere.
+//
+// MOV with a 64-bit absolute address (moffs, opcodes A0-A3) is not on this list: the address is
+// encoded in the instruction, so liftMov reaches it from the operand itself (moffsAbsolute) and
+// never through computeEffAddr, which cannot tell it from a RIP-relative operand.
 //
 // NOP and the prefetches do not access memory and are exempt.
 func unsupportedAddressing(inst x86asm.Inst) string {
@@ -584,8 +586,6 @@ func unsupportedAddressing(inst x86asm.Inst) string {
 			// No memory access: the lowering computes the 64-bit sum and keeps its low 32 bits.
 		case inst.AddrSize == 32:
 			return "addr32 memory operand (32-bit address wrap not lowered)"
-		case inst.Op == x86asm.MOV && inst.Opcode>>24 >= 0xa0 && inst.Opcode>>24 <= 0xa3:
-			return "mov with a 64-bit absolute address (moffs) not lowered"
 		case m.Segment == x86asm.GS:
 			return "GS segment override not lowered"
 		}
@@ -775,17 +775,14 @@ func (l *Arm64Lifter) readMemToDirect(mem x86asm.Mem, nextPC uint64, size int, t
 
 func (l *Arm64Lifter) readMemToOpt(mem x86asm.Mem, nextPC uint64, size int, targetX string, targetW string, direct bool) []string {
 	ref, lines := l.memOperand(mem, nextPC, "x16", direct, l.plainStackOperand(mem))
-	switch size {
-	case 1:
-		lines = append(lines, fmt.Sprintf("    ldrb %s, %s", targetW, ref))
-	case 2:
-		lines = append(lines, fmt.Sprintf("    ldrh %s, %s", targetW, ref))
-	case 4:
-		lines = append(lines, fmt.Sprintf("    ldr %s, %s", targetW, ref))
-	default:
-		lines = append(lines, fmt.Sprintf("    ldr %s, %s", targetX, ref))
-	}
-	return lines
+	return append(lines, loadTo(size, targetX, targetW, ref)...)
+}
+
+// readMemAbsTo is readMemToOpt for a memory operand whose guest address is an encoded absolute
+// constant: the moffs forms (moffsAbsolute).
+func (l *Arm64Lifter) readMemAbsTo(mem x86asm.Mem, addr uint64, size int, targetX string, targetW string) []string {
+	ref, lines := l.memOperandAbs(addr, mem.Segment, "x16")
+	return append(lines, loadTo(size, targetX, targetW, ref)...)
 }
 
 // writeMemFrom generates instructions to write from ARM register to guest memory (the guest
@@ -800,22 +797,52 @@ func (l *Arm64Lifter) writeMemFromDirect(mem x86asm.Mem, nextPC uint64, size int
 }
 
 func (l *Arm64Lifter) writeMemFromOpt(mem x86asm.Mem, nextPC uint64, size int, srcX string, srcW string, direct bool) []string {
-	addrReg := "x16"
+	ref, lines := l.memOperand(mem, nextPC, storeAddrReg(srcX, srcW), direct, l.plainStackOperand(mem))
+	return append(lines, storeFrom(size, srcX, srcW, ref)...)
+}
+
+// writeMemAbsFrom is writeMemFromOpt for the absolute-address operand of a moffs MOV.
+func (l *Arm64Lifter) writeMemAbsFrom(mem x86asm.Mem, addr uint64, size int, srcX string, srcW string) []string {
+	ref, lines := l.memOperandAbs(addr, mem.Segment, storeAddrReg(srcX, srcW))
+	return append(lines, storeFrom(size, srcX, srcW, ref)...)
+}
+
+// storeAddrReg is the scratch register a store puts the address in: x17 when the data being
+// stored is already in x16.
+func storeAddrReg(srcX string, srcW string) string {
 	if srcX == "x16" || srcW == "w16" {
-		addrReg = "x17"
+		return "x17"
 	}
-	ref, lines := l.memOperand(mem, nextPC, addrReg, direct, l.plainStackOperand(mem))
+	return "x16"
+}
+
+// loadTo and storeFrom are the access line of one guest read or write of 1, 2, 4 or 8 bytes.
+// A 32-bit access takes the W form, which zeroes the upper half as an x86 32-bit write does, and
+// a 64-bit access the X form.
+func loadTo(size int, targetX string, targetW string, ref string) []string {
 	switch size {
 	case 1:
-		lines = append(lines, fmt.Sprintf("    strb %s, %s", srcW, ref))
+		return []string{fmt.Sprintf("    ldrb %s, %s", targetW, ref)}
 	case 2:
-		lines = append(lines, fmt.Sprintf("    strh %s, %s", srcW, ref))
+		return []string{fmt.Sprintf("    ldrh %s, %s", targetW, ref)}
 	case 4:
-		lines = append(lines, fmt.Sprintf("    str %s, %s", srcW, ref))
+		return []string{fmt.Sprintf("    ldr %s, %s", targetW, ref)}
 	default:
-		lines = append(lines, fmt.Sprintf("    str %s, %s", srcX, ref))
+		return []string{fmt.Sprintf("    ldr %s, %s", targetX, ref)}
 	}
-	return lines
+}
+
+func storeFrom(size int, srcX string, srcW string, ref string) []string {
+	switch size {
+	case 1:
+		return []string{fmt.Sprintf("    strb %s, %s", srcW, ref)}
+	case 2:
+		return []string{fmt.Sprintf("    strh %s, %s", srcW, ref)}
+	case 4:
+		return []string{fmt.Sprintf("    str %s, %s", srcW, ref)}
+	default:
+		return []string{fmt.Sprintf("    str %s, %s", srcX, ref)}
+	}
 }
 
 func invertArm64Cond(cond string) string {

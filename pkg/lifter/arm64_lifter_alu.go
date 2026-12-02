@@ -13,6 +13,13 @@ func (l *Arm64Lifter) liftMov(inst disasm.Instruction, nextPC uint64, lines []st
 	dst := inst.Inst.Args[0]
 	src := inst.Inst.Args[1]
 
+	// MOV with an absolute 64-bit address operand (moffs, A0-A3): the address is encoded in the
+	// instruction, so it needs neither the instruction pointer nor a base register, and the rest
+	// of liftMov (which computes addresses through computeEffAddr) must not see it.
+	if mem, addr, ok := moffsAbsolute(inst.Inst); ok {
+		return l.liftMovMoffs(mem, addr, dst, src, lines), nil
+	}
+
 	// Reg <- Reg
 	if dstReg, ok := dst.(x86asm.Reg); ok {
 		if srcReg, okSrc := src.(x86asm.Reg); okSrc {
@@ -142,6 +149,39 @@ func (l *Arm64Lifter) liftMov(inst disasm.Instruction, nextPC uint64, lines []st
 
 	lines = append(lines, "    brk #0 // unsupported mov")
 	return lines, nil
+}
+
+// liftMovMoffs lowers a MOV whose memory operand is an absolute 64-bit address (moffsAbsolute):
+// the accumulator on the other side, the address in the instruction. The access keeps the shape of
+// every other guest access, so the base bias and the TSO rewrite apply to it exactly as they do
+// to a [rip+disp] global. A register shape this cannot reach traps instead of touching a wrong
+// address (none occurs: A0-A3 always name an accumulator, and no REX form moves it).
+func (l *Arm64Lifter) liftMovMoffs(mem x86asm.Mem, addr uint64, dst interface{}, src interface{}, lines []string) []string {
+	if dstReg, ok := dst.(x86asm.Reg); ok {
+		desc, okDesc := arm64RegMap[dstReg]
+		if !okDesc {
+			return append(lines, "    brk #0 // unsupported moffs accumulator")
+		}
+		if desc.Size >= 4 {
+			// 32/64-bit: load straight into the pinned register (a 32-bit load zero-extends, as
+			// an x86 32-bit write does).
+			return append(lines, l.readMemAbsTo(mem, addr, desc.Size, desc.X, desc.W)...)
+		}
+		out := append(lines, l.readMemAbsTo(mem, addr, desc.Size, "x16", "w16")...)
+		storeCode, okStore := writeRegFrom(dstReg, "x16", "w16")
+		if !okStore {
+			return append(lines, "    brk #0 // unsupported moffs accumulator")
+		}
+		return append(out, storeCode...)
+	}
+	if srcReg, ok := src.(x86asm.Reg); ok {
+		desc, okDesc := arm64RegMap[srcReg]
+		if okDesc && !desc.IsHigh8 {
+			// Store straight from the pinned register (STRB/STRH store its low bits).
+			return append(lines, l.writeMemAbsFrom(mem, addr, desc.Size, desc.X, desc.W)...)
+		}
+	}
+	return append(lines, "    brk #0 // unsupported moffs operand")
 }
 
 // liftMovzx handles MOVZX.
