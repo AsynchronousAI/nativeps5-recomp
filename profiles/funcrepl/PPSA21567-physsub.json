@@ -112,6 +112,14 @@
             "sha256": "e7fb026f912a453aa5afcc57e0abf5794af514fbf35d5d29396dd52d24b3fc65",
             "shim": "nps5_physsub_dtclamp_5",
             "wrap": true
+        },
+        {
+            "name": "particle system update (one per system, after the step that moved the particles)",
+            "addr": "0xaaa390",
+            "size": 870,
+            "sha256": "54dd7eff93ee70e8cecddf309f251cd8d5d830ff61be4b30793a8496872a0121",
+            "shim": "nps5_physsub_pupdate_step",
+            "wrap": true
         }
     ],
     "params": [
@@ -166,6 +174,50 @@
         {
             "key": "physsub.engine.solver_dt",
             "value": "0x560"
+        },
+        {
+            "key": "physsub.inner.trigger_fn",
+            "value": "0xf29040"
+        },
+        {
+            "key": "physsub.inner.contact_fn",
+            "value": "0xf29770"
+        },
+        {
+            "key": "physsub.inner.contacts",
+            "value": "0x220"
+        },
+        {
+            "key": "physsub.inner.pinfo_fn",
+            "value": "0xe98f90"
+        },
+        {
+            "key": "physsub.inner.particles",
+            "value": "0x88"
+        },
+        {
+            "key": "physsub.inner.pinfo_obj",
+            "value": "0x8"
+        },
+        {
+            "key": "physsub.inner.pinfo_flag",
+            "value": "0x668"
+        },
+        {
+            "key": "physsub.inner.cfg",
+            "value": "0x18"
+        },
+        {
+            "key": "physsub.inner.cfg_pcollide",
+            "value": "0xcb"
+        },
+        {
+            "key": "physsub.inner.pupd_list",
+            "value": "0xd0"
+        },
+        {
+            "key": "physsub.inner.pupd_count",
+            "value": "0xd8"
         }
     ]
 }

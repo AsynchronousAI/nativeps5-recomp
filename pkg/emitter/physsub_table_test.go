@@ -206,6 +206,7 @@ func TestPhyssubTable0119Physics(t *testing.T) {
 		"nps5_physsub_dtclamp_3":     "0x10fc110",
 		"nps5_physsub_dtclamp_4":     "0x110d070",
 		"nps5_physsub_dtclamp_5":     "0x1102250",
+		"nps5_physsub_pupdate_step":  "0xaaa390", // 01.019 only: the world step's new particle-system update call
 	}
 	euBy, addrs := map[string]string{}, map[string]bool{}
 	for _, f := range eu.Funcs {
@@ -250,13 +251,36 @@ func TestPhyssubTable0119Physics(t *testing.T) {
 	for _, p := range old.Params {
 		oldPar[p.Key] = p.Value
 	}
-	for k := range par {
-		if regexp.MustCompile(`^physsub\.inner\.`).MatchString(k) {
-			t.Errorf("01.019 param %s: the inner split is not verified on 01.019 (extra call in its world step)", k)
+	// the inner split (opt-in, as on 01.007): the nine consumer params at their 01.019 values, plus the two the
+	// particle-system update needs (01.019 only; the runtime refuses the inner split when its wrap is bound without them)
+	for k, v := range map[string]string{
+		"physsub.inner.trigger_fn": "0xf29040", "physsub.inner.contact_fn": "0xf29770", "physsub.inner.contacts": "0x220",
+		"physsub.inner.pinfo_fn": "0xe98f90", "physsub.inner.particles": "0x88", "physsub.inner.pinfo_obj": "0x8",
+		"physsub.inner.pinfo_flag": "0x668", "physsub.inner.cfg": "0x18", "physsub.inner.cfg_pcollide": "0xcb",
+		"physsub.inner.pupd_list": "0xd0", "physsub.inner.pupd_count": "0xd8",
+	} {
+		if par[k] != v {
+			t.Errorf("01.019 param %s = %q, want %s", k, par[k], v)
 		}
-		if _, ok := oldPar[k]; !ok {
+	}
+	for k := range par {
+		if _, ok := oldPar[k]; !ok && k != "physsub.inner.pupd_list" && k != "physsub.inner.pupd_count" {
 			t.Errorf("01.019 param %s has no 01.007 counterpart", k)
 		}
+	}
+	for k := range oldPar {
+		if regexp.MustCompile(`^physsub\.inner\.`).MatchString(k) && par[k] == "" {
+			t.Errorf("01.007 inner param %s has no 01.019 value", k)
+		}
+	}
+	// 01.007 has no particle-system update call in its world step: no wrap, no params
+	for _, f := range old.Funcs {
+		if f.Shim == "nps5_physsub_pupdate_step" {
+			t.Error("01.007 table binds the particle-system update")
+		}
+	}
+	if oldPar["physsub.inner.pupd_list"] != "" || oldPar["physsub.inner.pupd_count"] != "" {
+		t.Error("01.007 table has particle-system update params")
 	}
 	// the profile turns the same two switches on as 01.007, and the dt clamp it selects has its wraps
 	for _, id := range []string{"PPSA21564", "PPSA21567"} {

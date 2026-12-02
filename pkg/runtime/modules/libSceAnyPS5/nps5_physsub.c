@@ -45,6 +45,14 @@
 //       == 0, else after each particle collide step), then trigger points and contact points (params .trigger_fn /
 //       .contact_fn on *(world + .contacts), skipped when NULL). The last inner step's are left to the world step. Without
 //       all these params the inner split stays off.
+//       Particle-system update (optional wrap nps5_physsub_pupdate_step: void f(system, float dt); ASTRO BOT 01.019 calls it
+//       in its world step for every particle system right after the engine step that moved the particles, the simulation
+//       or, with a separate particle collide step, that step; 01.007 has no such call): after every inner sub-step of that
+//       owner step but the last, the shim runs it for each system of the list {systems = *(particles + .pupd_list), count
+//       = int32 *(particles + .pupd_count)} with dt / n (before the particle contact info, as the world step orders them),
+//       and the world step's own call after the last sub-step gets dt / n too (the wrap scales it). So each engine sub-step
+//       is followed by its update and the frame's updates add up to the frame dt. With the wrap bound, the params
+//       physsub.inner.pupd_list / .pupd_count are required as well, else the inner split stays off.
 //       NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1 (opt-in): the world step is never split; a dt above 1/hz is clamped to 1/hz (one
 //       call, the engine simulates less than real time below hz fps, as the cloth clamp). The frame dt is NOT written back
 //       (NPS5_PHYS_SUBSTEP_CLAMP_DTFIX=0 default; 1 = write it back as after a split). Overrides INNER / HOLD / ATTACH_ONCE (nothing to do: one step). Log "world clamped N".
@@ -132,6 +140,11 @@ static uint64_t g_pi_trigger_fn, g_pi_contact_fn, g_pi_contacts, g_pi_pinfo_fn, 
     g_pi_pinfo_flag, g_pi_cfg, g_pi_cfg_pcollide;
 static int g_pi_ok;
 static _Atomic uint64_t g_ps_inner_drain;
+// particle-system update (optional): offsets in the particles object (0 = not given), the wrap is bound; owner step's n on this thread
+static uint64_t g_pi_pu_list, g_pi_pu_count;
+static int g_pi_pu;
+static _Thread_local int t_ps_pu_n;
+static _Atomic uint64_t g_ps_inner_pu, g_ps_inner_pu_scaled;
 static _Atomic uint64_t g_ps_inner_frames, g_ps_inner_sim, g_ps_inner_sim_steps, g_ps_inner_pc, g_ps_inner_pc_steps;
 
 // kernel/sync/ps4_sync.c
@@ -254,7 +267,14 @@ static void ps_init(void) {
             for (int i = 0; i < 9; i++)
                 if (!nps5_repl_param(k[i], d[i])) g_pi_ok = 0;
         }
+        g_pi_pu = nps5_repl_wrap_body("nps5_physsub_pupdate_step", &(uint64_t){0}) != NULL;
+        if (g_pi_pu && (!nps5_repl_param("physsub.inner.pupd_list", &g_pi_pu_list) ||
+                        !nps5_repl_param("physsub.inner.pupd_count", &g_pi_pu_count)))
+            g_pi_ok = 0; // the build calls a particle-system update the drain must model
         g_ps_inner = v == 1.0 && sim && g_pi_ok;
+        if (v == 1.0 && g_pi_ok && g_pi_pu)
+            fprintf(stderr,
+                    "[physsub] inner split: particle-system update modelled (after each owner sub-step, dt / n)\n");
         if (v == 1.0 && !g_pi_ok)
             fprintf(stderr,
                     "[physsub] W NPS5_PHYS_SUBSTEP_INNER=1 needs the physsub.inner.* params: whole-step split kept\n");
@@ -413,7 +433,7 @@ static void ps_log(void) {
         "calls, "
         "%llu skipped | inner: %llu frames, sim %llu calls -> %llu steps, particle collide %llu calls -> %llu steps, "
         "%llu "
-        "consumer drains | world clamped %llu\n",
+        "consumer drains, particle updates %llu drained + %llu scaled | world clamped %llu\n",
         (unsigned long long)g_ps_calls[0], (unsigned long long)g_ps_steps[0], (unsigned long long)g_ps_split[0],
         (double)mw, (unsigned long long)g_ps_calls[1], (unsigned long long)g_ps_steps[1],
         (unsigned long long)g_ps_split[1], (unsigned long long)g_ps_clamped, (double)mc,
@@ -423,7 +443,7 @@ static void ps_log(void) {
         (unsigned long long)g_ps_attach_skipped, (unsigned long long)g_ps_inner_frames,
         (unsigned long long)g_ps_inner_sim, (unsigned long long)g_ps_inner_sim_steps, (unsigned long long)g_ps_inner_pc,
         (unsigned long long)g_ps_inner_pc_steps, (unsigned long long)g_ps_inner_drain,
-        (unsigned long long)g_ps_wclamped);
+        (unsigned long long)g_ps_inner_pu, (unsigned long long)g_ps_inner_pu_scaled, (unsigned long long)g_ps_wclamped);
 }
 
 static PsWrap g_w_world = {.shim = "nps5_physsub_world_step"};
@@ -495,9 +515,11 @@ void nps5_physsub_world_step(GuestContext *ctx) {
         atomic_fetch_add_explicit(&g_ps_inner_frames, 1, memory_order_relaxed);
         t_ps_inner = 1;
         t_ps_inner_world = a.rdi;
+        t_ps_pu_n = 0;
         ps_call(ctx, &g_w_world, &a, dt);
         t_ps_inner = 0;
         t_ps_inner_world = 0;
+        t_ps_pu_n = 0;
     } else {
         const float sub = dt / (float)n;
         const uint64_t lv = g_ps_relock || g_ps_hold || (g_ps_lock_obj && g_ps_lock_field && g_ps_lock_var)
@@ -616,11 +638,36 @@ static void ps_call_guest2(GuestContext *ctx, uint64_t fn, uint64_t a0, uint64_t
 static uint64_t ps_rd64(const GuestContext *ctx, uint64_t g) {
     return g && g + 8 <= ctx->mem_size ? *(const uint64_t *)NPS5_G2H(ctx, g) : 0;
 }
+static PsWrap g_w_pupd = {.shim = "nps5_physsub_pupdate_step"};
+// The particle-system update for every system of the world's list, with dt (from the inner drain; bypasses the wrap's scaling).
+static void ps_inner_pupd(GuestContext *ctx, uint64_t parts, float dt) {
+    const uint64_t list = ps_rd64(ctx, parts + g_pi_pu_list);
+    const uint64_t cg = parts + g_pi_pu_count;
+    const int32_t cnt = cg + 4 <= ctx->mem_size ? *(const int32_t *)NPS5_G2H(ctx, cg) : 0;
+    if (!list || cnt <= 0 || cnt > 4096) return;
+    const uint64_t s_rsp = ctx->rsp, s_rip = ctx->rip;
+    PsArgs b;
+    ps_save(ctx, &b);
+    for (int32_t i = 0; i < cnt; i++) {
+        const uint64_t sys = ps_rd64(ctx, list + 8u * (uint64_t)i);
+        if (!sys) continue;
+        b.rdi = sys;
+        ps_call(ctx, &g_w_pupd, &b, dt);
+        atomic_fetch_add_explicit(&g_ps_inner_pu, 1, memory_order_relaxed);
+    }
+    ctx->rsp = s_rsp;
+    ctx->rip = s_rip;
+}
 // After an inner engine step that is not the last: what the world step does with that step's results before the next one
-// (see NPS5_PHYS_SUBSTEP_INNER above). pinfo: run the particle contact info; contacts: trigger + contact points.
-static void ps_inner_drain(GuestContext *ctx, int pinfo, int contacts) {
+// (see NPS5_PHYS_SUBSTEP_INNER above). pinfo: run the particle-system updates (when bound) with sub, then the particle
+// contact info; contacts: trigger + contact points.
+static void ps_inner_drain(GuestContext *ctx, int pinfo, int contacts, float sub) {
     const uint64_t w = t_ps_inner_world;
     if (!w) return;
+    if (pinfo && g_pi_pu) {
+        const uint64_t parts = ps_rd64(ctx, w + g_pi_particles);
+        if (parts) ps_inner_pupd(ctx, parts, sub);
+    }
     if (pinfo) {
         const uint64_t parts = ps_rd64(ctx, w + g_pi_particles);
         const uint64_t fo = ps_rd64(ctx, w + g_pi_pinfo_obj);
@@ -657,10 +704,12 @@ static void ps_inner_split(GuestContext *ctx, PsWrap *w, int fix_dt, _Atomic uin
             ps_call(ctx, w, &a, sub);
             if (i == n - 1) break;
             if (fix_dt) // simulation: its consumers (particle contact info only on the path without a separate particle collide)
-                ps_inner_drain(ctx, !ps_inner_pcollide_path(ctx), 1);
+                ps_inner_drain(ctx, !ps_inner_pcollide_path(ctx), 1, sub);
             else // particle collide: its particle contact info
-                ps_inner_drain(ctx, 1, 0);
+                ps_inner_drain(ctx, 1, 0, sub);
         }
+        // the owner step of the particle-system update: the world step's own update call after this split gets dt / n
+        if (nps5_ps_pupd_owner(fix_dt, ps_inner_pcollide_path(ctx))) t_ps_pu_n = n;
         atomic_fetch_add_explicit(calls, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(steps, (uint64_t)n, memory_order_relaxed);
         if (fix_dt && g_ps_dtfix) {
@@ -682,6 +731,19 @@ void nps5_physsub_sim_step(GuestContext *ctx) {
 }
 void nps5_physsub_pcollide_step(GuestContext *ctx) {
     ps_inner_split(ctx, &g_w_pcollide, 0, &g_ps_inner_pc, &g_ps_inner_pc_steps);
+    SHIM_RETURN();
+}
+
+// Particle-system update f(system, float dt): unchanged except as the world step's own call after a split owner step
+// inside an inner world step, which runs with dt / n (nps5_ps_pupd_dt).
+void nps5_physsub_pupdate_step(GuestContext *ctx) {
+    pthread_once(&g_ps_once, ps_init);
+    PsArgs a;
+    ps_save(ctx, &a);
+    const float dt = a.xmm[0].f32[0];
+    const float d = nps5_ps_pupd_dt(dt, g_ps_inner && t_ps_inner_world && t_ps_inner_depth == 0, t_ps_pu_n);
+    if (d != dt) atomic_fetch_add_explicit(&g_ps_inner_pu_scaled, 1, memory_order_relaxed);
+    ps_call(ctx, &g_w_pupd, &a, d);
     SHIM_RETURN();
 }
 

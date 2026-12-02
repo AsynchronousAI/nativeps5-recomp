@@ -242,6 +242,26 @@ int main(void) {
         nps5_pr_copy_stack_args(dst, src);
         CHECK(dst[0] == 0 && dst[1] == 101 && dst[8] == 108 && dst[9] == 0, "stack args copy");
     }
+    {
+        // inner split, particle-system update: owner = simulation without a separate particle collide step, else that step
+        CHECK(nps5_ps_pupd_owner(1, 0) == 1 && nps5_ps_pupd_owner(1, 1) == 0, "pupd owner sim");
+        CHECK(nps5_ps_pupd_owner(0, 1) == 1 && nps5_ps_pupd_owner(0, 0) == 1, "pupd owner particle collide");
+        // the world step's own call: dt / n only inside an inner world step after a split owner step
+        CHECK(nps5_ps_pupd_dt(0.05f, 1, 2) == 0.025f, "pupd dt / 2: %g", (double)nps5_ps_pupd_dt(0.05f, 1, 2));
+        CHECK(nps5_ps_pupd_dt(0.06f, 1, 3) == 0.06f / 3.0f, "pupd dt / 3");
+        CHECK(nps5_ps_pupd_dt(0.05f, 0, 2) == 0.05f, "pupd outside the inner world step");
+        CHECK(nps5_ps_pupd_dt(0.05f, 1, 1) == 0.05f && nps5_ps_pupd_dt(0.05f, 1, 0) == 0.05f, "pupd no split");
+        CHECK(nps5_ps_pupd_dt(0.0f, 1, 2) == 0.0f && nps5_ps_pupd_dt(-1.0f, 1, 2) == -1.0f, "pupd non-positive dt");
+        // n - 1 drained updates of sub plus the scaled own call add up to the frame dt, each after its sub-step
+        for (int n = 2; n <= 8; n++) {
+            const float dt = 0.1f, sub = dt / (float)n;
+            float tot = 0;
+            for (int i = 0; i < n - 1; i++)
+                tot += sub;
+            tot += nps5_ps_pupd_dt(dt, 1, n);
+            CHECK(fabsf(tot - dt) < 1e-6f, "pupd total n=%d: %g", n, (double)tot);
+        }
+    }
     if (fails) {
         printf("physsub_unit: %d FAILED\n", fails);
         return 1;

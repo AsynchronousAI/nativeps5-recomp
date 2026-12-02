@@ -159,6 +159,18 @@ static inline void nps5_ps_frame_dt(float dt, float *world2, float *engine8) {
         }
 }
 
+// Inner split (NPS5_PHYS_SUBSTEP_INNER=1), particle-system update: a build whose world step calls a per-system update
+// f(system, float dt) for every particle system right after the engine step that moved the particles (ASTRO BOT 01.019; in
+// 01.007 the world step has no such call). Its owner is that engine step: the simulation when the world has no separate
+// particle collide step, else the particle collide step.
+static inline int nps5_ps_pupd_owner(int is_sim, int pcollide_path) { return is_sim ? !pcollide_path : 1; }
+// The dt a particle-system update call runs with. Inside an inner world step (not nested in a shim) whose owner step ran
+// n > 1 sub-steps, the world step's own call follows the LAST sub-step: dt / n (the shim already ran the update after each
+// earlier sub-step with dt / n, so the frame's updates add up to dt, each after its engine step). Anywhere else: dt.
+static inline float nps5_ps_pupd_dt(float dt, int in_inner_world, int n) {
+    return in_inner_world && n > 1 && dt > 0.0f && isfinite(dt) ? dt / (float)n : dt;
+}
+
 // ---- dtexec probes (default off, diagnostics only) ----------------------------------------------------------------------------------------
 // NPS5_PHYS_SUBSTEP_BT=1: one guest backtrace from the world shim (the virtual call chain from the main loop to the physics manager).
 // Walks the rbp chain: [rsp] = the caller's return address, then ret = [rbp+8], rbp = [rbp]. mem = host address of guest address 0 (NULL in the identity
