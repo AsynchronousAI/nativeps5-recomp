@@ -84,6 +84,7 @@
           "description": "Renders the 3D scene at 720p or 900p instead of 1080p and lets Apple MetalFX (spatial) scale it to the game's output size; menus and text stay sharp (the 01.007 setting of PPSA21564 on the 01.019 build: there the per-level sizes are tables, written before the game starts). 720p and 900p also set the level-0 light-tile grid and lock the dynamic resolution at level 0. Off is the game's own 1080p picture and upscaler. The default is MetalFX 720p, as on 01.007.",
           "env": "NPS5_ASTRO_UPSCALING",
           "default_option": "metalfx720",
+          "render_sizes": ["1920x1080", "1600x900", "1280x720"],
           "options": [
             {
               "name": "off",
@@ -234,6 +235,7 @@
           "title": "Render scale",
           "description": "Automatic: the 3D scene drops to 540p while frames take longer than the budget (33 ms; NPS5_RENDER_TARGET_MS) and returns when there is headroom; 540p always; or the game's own level selection. The switch uses the game's own dynamic-resolution pipeline sets (level 1 is built at 960x540). NPS5_RENDER=auto|720|540 chooses too. Assumes the Upscaling setting's 720p.",
           "default_option": "auto",
+          "render_sizes": ["960x540", "960x540", "2432x1368"],
           "options": [
             {
               "name": "auto",

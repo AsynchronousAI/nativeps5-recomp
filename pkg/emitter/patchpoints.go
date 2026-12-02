@@ -108,6 +108,12 @@ type Patch struct {
 	// stay empty; DefaultOption names the default (the first option when empty).
 	Options       []PatchOption `json:"options,omitempty"`
 	DefaultOption string        `json:"default_option,omitempty"`
+	// RenderSizes (choice settings only, optional): the 3D render size each option gives, "WxH" in option order. It has
+	// no site and changes no guest code or data. The choice table carries it as one more value (kind 0, site 0) holding
+	// width | height<<32 per option, the form of a {width, height} value site, so a host reader of the choices (the GPU
+	// back end's G-buffer copy remap, KYTY_GBCOPY_REMAP=auto) finds the sizes also on a build whose size sites are table
+	// words (data32) instead of {width, height} constants.
+	RenderSizes []string `json:"render_sizes,omitempty"`
 }
 
 // PatchOption is one option of a choice setting.
@@ -246,9 +252,10 @@ type patchState struct {
 	profile string // "PPSA21564 01.007"
 	patches []Patch
 	sites   map[uint64]patchSiteBound
-	guests  [][]uint64 // per patch, biased site addresses in profile order
-	defOpt  []int      // per patch: the default option of a choice setting (0 otherwise)
-	nvalues int        // value slots in use
+	guests  [][]uint64         // per patch, biased site addresses in profile order
+	defOpt  []int              // per patch: the default option of a choice setting (0 otherwise)
+	nvalues int                // value slots in use
+	sizes   map[int]patchSizes // per patch index: its render_sizes value (no site)
 
 	mu   sync.Mutex
 	seen map[uint64]bool
@@ -412,6 +419,23 @@ func (e *AsmEmitter) bindPatchBuild(b *PatchBuild) (*patchState, error) {
 			guests = append(guests, guest)
 		}
 		st.guests = append(st.guests, guests)
+		if len(p.RenderSizes) != 0 {
+			if !choice {
+				return nil, fmt.Errorf("patch %s: render_sizes needs a choice setting (options)", p.Key)
+			}
+			vals, err := renderSizeValues(p.RenderSizes, len(p.Options))
+			if err != nil {
+				return nil, fmt.Errorf("patch %s: render_sizes: %v", p.Key, err)
+			}
+			if st.nvalues >= MaxPatchValues {
+				return nil, fmt.Errorf("patch %s: more than %d value sites", p.Key, MaxPatchValues)
+			}
+			if st.sizes == nil {
+				st.sizes = map[int]patchSizes{}
+			}
+			st.sizes[slot] = patchSizes{slot: st.nvalues, vals: vals}
+			st.nvalues++
+		}
 	}
 	return st, nil
 }
@@ -574,6 +598,32 @@ func (e *AsmEmitter) bindValueSite(p *Patch, s PatchSite, inst x86asm.Inst, gues
 		}
 	}
 	return b, fmt.Errorf("no option has the instruction's own constant 0x%x (%s)", own, inst.String())
+}
+
+// patchSizes is the render_sizes value of a choice setting: a value slot nothing reads in guest code, and width |
+// height<<32 per option.
+type patchSizes struct {
+	slot int
+	vals []uint64
+}
+
+// renderSizeValues parses render_sizes: one "WxH" per option, each side 64..16384 (the bounds the GPU back end's
+// reader accepts), packed as width | height<<32.
+func renderSizeValues(sizes []string, nopt int) ([]uint64, error) {
+	if len(sizes) != nopt {
+		return nil, fmt.Errorf("%d sizes for %d options", len(sizes), nopt)
+	}
+	var vals []uint64
+	for _, v := range sizes {
+		w, h, ok := strings.Cut(strings.TrimSpace(v), "x")
+		wn, err1 := strconv.ParseUint(w, 10, 32)
+		hn, err2 := strconv.ParseUint(h, 10, 32)
+		if !ok || err1 != nil || err2 != nil || wn < 64 || wn > 16384 || hn < 64 || hn > 16384 {
+			return nil, fmt.Errorf("%q is not a size WxH with sides 64..16384", v)
+		}
+		vals = append(vals, wn|hn<<32)
+	}
+	return vals, nil
 }
 
 // liveValues parses the per-option values of an override or data32 site: "keep" (the slot gets
@@ -831,6 +881,18 @@ func (s *patchState) choicesC(b *strings.Builder) {
 			}
 			b.WriteString("};\n")
 		}
+		sz, hasSizes := s.sizes[i]
+		if hasSizes {
+			slots[sz.slot] = sz.vals[s.defOpt[i]]
+			fmt.Fprintf(b, "static const uint64_t sizes_%d[] = {", i)
+			for n, v := range sz.vals {
+				if n > 0 {
+					b.WriteString(", ")
+				}
+				fmt.Fprintf(b, "0x%xull", v)
+			}
+			b.WriteString("};\n")
+		}
 		fmt.Fprintf(b, "static const Nps5ChoiceValue values_%d[] = {", i)
 		for k, g := range s.guests[i] {
 			site := s.sites[g]
@@ -854,6 +916,9 @@ func (s *patchState) choicesC(b *strings.Builder) {
 			}
 			fmt.Fprintf(b, "{%d, %d, 0x%xull, vals_%d_%d}", site.slot, f32, g, i, k)
 		}
+		if hasSizes { // last, so values[0] stays the first site; kind 0 at site 0: no code reads the slot
+			fmt.Fprintf(b, ", {%d, 0, 0x0ull, sizes_%d}", sz.slot, i)
+		}
 		b.WriteString("};\n")
 	}
 	// The translated code reads these slots.
@@ -871,9 +936,17 @@ func (s *patchState) choicesC(b *strings.Builder) {
 			continue
 		}
 		fmt.Fprintf(b, "  {%s, %s, %s, %s, %d, %d, %d, names_%d, labels_%d, setenv_%d, values_%d},\n", cString(p.Key), cString(p.Title), cString(p.Description),
-			cString(p.Env), len(p.Options), s.defOpt[i], len(s.guests[i]), i, i, i, i)
+			cString(p.Env), len(p.Options), s.defOpt[i], s.choiceValues(i), i, i, i, i)
 	}
 	b.WriteString("};\n")
+}
+
+// choiceValues is the number of Nps5ChoiceValue entries of patch i: its value sites plus its render_sizes value.
+func (s *patchState) choiceValues(i int) int {
+	if _, ok := s.sizes[i]; ok {
+		return len(s.guests[i]) + 1
+	}
+	return len(s.guests[i])
 }
 
 // cString is a C string literal of s (UTF-8 bytes above 0x7e and control characters as octal).
