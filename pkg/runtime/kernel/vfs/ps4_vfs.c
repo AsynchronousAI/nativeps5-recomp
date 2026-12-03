@@ -1756,6 +1756,7 @@ static int ps4_vfs_open_impl(const char *guest_path, int host_flags, mode_t mode
     if (sf) return vfs_open_virtual(guest_path, -1, 0, nps5_segfile_size(sf), sf);
   }
 
+  if (getenv("NPS5_VFS_MISS_LOG")) fprintf(stderr, "[ps4-vfs] open miss: %s\n", guest_path); // opt-in: files the game asked for that are not in the dump
   // Physical disk locale fallback for .res resource bundles (NPS5_PAK_LOCALE_FALLBACK=1 only, like the pak one)
   char cur_guest[1024];
   strncpy(cur_guest, guest_path, sizeof(cur_guest) - 1);
