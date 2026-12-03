@@ -11,6 +11,7 @@ int32_t sceSystemServiceParamGetInt(int32_t paramId, int32_t *value) {
     }
     switch (paramId) {
     case ORBIS_SYSTEM_SERVICE_PARAM_ID_LANG:
+    case ORBIS_SYSTEM_SERVICE_PARAM_ID_LANG_PS5: // PS5 titles ask for the language by this id; answering 0 selected Japanese
         *value = ps4_host_choose_language(); // PS4_LANG / saved choice / startup dialog
         break;
     case ORBIS_SYSTEM_SERVICE_PARAM_ID_DATE_FORMAT:
