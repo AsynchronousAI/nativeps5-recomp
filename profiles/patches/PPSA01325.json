@@ -8,7 +8,7 @@
         {
           "key": "render_scale",
           "title": "Render scale",
-          "description": "Scene render size. Native 4K is the game's own; 1440p, 1080p and 720p draw the scene smaller (faster). The picture is shown at the size it is drawn; scaling it up to 4K is separate (Upscaling menu) and not working yet.",
+          "description": "Scene render size. Native 4K is the game's own; 1440p, 1080p and 720p draw the scene smaller (faster) and the game's final colour pass stretches it to the 4K display buffer. The MetalFX options draw the same smaller scene and let Apple MetalFX (spatial) scale it to 4K inside that final pass (Kyty KYTY_METALFX_PASS=67008a703cf06422:input), so the tone map and the menus and HUD drawn after it stay the game's, at 4K.",
           "default_option": "native",
           "env": "NPS5_PLAYROOM_RENDER",
           "options": [
@@ -27,6 +27,30 @@
             {
               "name": "p720",
               "label": "720p (1280x720)"
+            },
+            {
+              "name": "mfx1440",
+              "label": "MetalFX quality (1440p scene, upscaled to 4K)",
+              "setenv": {
+                "KYTY_METALFX": "spatial",
+                "KYTY_METALFX_PASS": "67008a703cf06422:input"
+              }
+            },
+            {
+              "name": "mfx1080",
+              "label": "MetalFX performance (1080p scene, upscaled to 4K)",
+              "setenv": {
+                "KYTY_METALFX": "spatial",
+                "KYTY_METALFX_PASS": "67008a703cf06422:input"
+              }
+            },
+            {
+              "name": "mfx720",
+              "label": "MetalFX ultra performance (720p scene, upscaled to 4K)",
+              "setenv": {
+                "KYTY_METALFX": "spatial",
+                "KYTY_METALFX_PASS": "67008a703cf06422:input"
+              }
             }
           ],
           "sites": [
@@ -39,6 +63,9 @@
               "func_sha256": "892f77561472faa7aba3c64271742046855b5b7e391309a61d71a1a55cca6d88",
               "values": [
                 "2160",
+                "1440",
+                "1080",
+                "720",
                 "1440",
                 "1080",
                 "720"
@@ -56,6 +83,9 @@
                 "3840",
                 "2560",
                 "1920",
+                "1280",
+                "2560",
+                "1920",
                 "1280"
               ],
               "note": "movl\t$3840, %r12d -> per option 4K/1440p/1080p/720p"
@@ -69,6 +99,9 @@
               "func_sha256": "f1275551101f9fac35fb87b83b30c790d04377a01125c1eebb0b8bb694dd5bbc",
               "values": [
                 "2160",
+                "1440",
+                "1080",
+                "720",
                 "1440",
                 "1080",
                 "720"
@@ -86,6 +119,9 @@
                 "3840",
                 "2560",
                 "1920",
+                "1280",
+                "2560",
+                "1920",
                 "1280"
               ],
               "note": "movl\t$3840, %r14d -> per option 4K/1440p/1080p/720p"
@@ -99,6 +135,9 @@
               "func_sha256": "f1275551101f9fac35fb87b83b30c790d04377a01125c1eebb0b8bb694dd5bbc",
               "values": [
                 "2160",
+                "1440",
+                "1080",
+                "720",
                 "1440",
                 "1080",
                 "720"
@@ -116,6 +155,9 @@
                 "3840",
                 "2560",
                 "1920",
+                "1280",
+                "2560",
+                "1920",
                 "1280"
               ],
               "note": "movl\t$3840, %edx -> per option 4K/1440p/1080p/720p"
@@ -129,6 +171,9 @@
               "func_sha256": "6b587cb945ae22b65d5c39db2ad85a5d3fe695c9e93bfc05ad5831df3e243505",
               "values": [
                 "2160",
+                "1440",
+                "1080",
+                "720",
                 "1440",
                 "1080",
                 "720"
@@ -146,10 +191,22 @@
                 "3840",
                 "2560",
                 "1920",
+                "1280",
+                "2560",
+                "1920",
                 "1280"
               ],
               "note": "movl\t$3840, %ebx -> per option 4K/1440p/1080p/720p"
             }
+          ],
+          "render_sizes": [
+            "3840x2160",
+            "2560x1440",
+            "1920x1080",
+            "1280x720",
+            "2560x1440",
+            "1920x1080",
+            "1280x720"
           ]
         }
       ]
