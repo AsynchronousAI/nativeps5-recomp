@@ -454,6 +454,69 @@ static void test_savemem_write_through(const char *tmp) {
     unsetenv("NPS5_SAVEMEM_WRITE_THROUGH");
 }
 
+// Save safety of the write-through (ps4_savedata.c save_slot_flush): the first write of a Setup keeps the file it
+// replaces as memory.dat.bak; a memory.dat that Setup could not read whole is never written over by the runtime
+// (write-through, terminate), only by the title's own Sync; a failed replace keeps the old file and the dirty state.
+static void savemem_setup(uint32_t slot) {
+    OrbisSaveDataMemorySetup2 su;
+    memset(&su, 0, sizeof su);
+    su.userId = 0x10000077;
+    su.memorySize = 4096;
+    su.slotId = slot;
+    OrbisSaveDataMemorySetupResult sr;
+    memset(&sr, 0, sizeof sr);
+    CHECK(sceSaveDataSetupSaveDataMemory2(C, &su, &sr) == 0);
+}
+static void test_savemem_safety(const char *tmp) {
+    char root[600];
+    snprintf(root, sizeof root, "%s/save", tmp);
+    setenv("NPS5_SAVEMEM_WRITE_THROUGH", "1", 1); // the earlier test synced: force write-through
+    savemem_setup(8);
+    CHECK(savemem_set(8, 0x11, 0) == 0);
+    char path[1024] = {0}, bak[1100], tmpf[1100];
+    // <root>/**/user_10000077/sce_sdmemory_8/memory.dat
+    char probe[1024] = {0};
+    CHECK(savemem_file(root, probe, sizeof probe)); // slot 7's file (the earlier test): its folder's parent has slot 8
+    char *cut = strstr(probe, "/sce_sdmemory_7/");
+    CHECK(cut != NULL);
+    if (!cut) {
+        unsetenv("NPS5_SAVEMEM_WRITE_THROUGH");
+        return;
+    }
+    snprintf(path, sizeof path, "%.*s/sce_sdmemory_8/memory.dat", (int)(cut - probe), probe);
+    snprintf(bak, sizeof bak, "%s.bak", path);
+    snprintf(tmpf, sizeof tmpf, "%s.tmp", path);
+    CHECK(savemem_byte(path, 0) == 0x11 && access(bak, F_OK) != 0); // a fresh slot: nothing to keep
+    // A new Setup (next session): its first write keeps the previous file; later writes leave that backup alone.
+    savemem_setup(8);
+    CHECK(savemem_set(8, 0x22, 0) == 0 && savemem_byte(path, 0) == 0x22 && savemem_byte(bak, 0) == 0x11);
+    CHECK(savemem_set(8, 0x33, 0) == 0 && savemem_byte(path, 0) == 0x33 && savemem_byte(bak, 0) == 0x11);
+    // memory.dat unreadable at Setup: the cache is not the save, so no Set and no terminate writes over it.
+    CHECK(chmod(path, 0) == 0);
+    savemem_setup(8);
+    CHECK(chmod(path, 0644) == 0);
+    CHECK(savemem_set(8, 0x44, 0) == 0); // the title's call still succeeds
+    CHECK(savemem_byte(path, 0) == 0x33 && savemem_byte(bak, 0) == 0x11);
+    CHECK(sceSaveDataTerminate() == 0 && savemem_byte(path, 0) == 0x33);
+    CHECK(sceSaveDataInitialize3(NULL) == 0);
+    // The next Setup reads the file again: writes resume, and its first one keeps the file it replaces.
+    savemem_setup(8);
+    CHECK(savemem_set(8, 0x55, 0) == 0 && savemem_byte(path, 0) == 0x55 && savemem_byte(bak, 0) == 0x33);
+    // A replace that fails (memory.dat is a folder now) keeps what is there and reports the error; no .tmp is left.
+    CHECK(unlink(path) == 0 && mkdir(path, 0755) == 0);
+    char inner[1100];
+    snprintf(inner, sizeof inner, "%s/keep", path);
+    FILE *k = fopen(inner, "w");
+    CHECK(k != NULL);
+    if (k) fclose(k);
+    savemem_setup(8);
+    CHECK(savemem_set(8, 0x66, 0) != 0 && access(inner, F_OK) == 0 && access(tmpf, F_OK) != 0);
+    unlink(inner);
+    rmdir(path);
+    CHECK(savemem_set(8, 0x77, 0) == 0 && savemem_byte(path, 0) == 0x77); // still dirty: the next write lands
+    unsetenv("NPS5_SAVEMEM_WRITE_THROUGH");
+}
+
 static void test_savedata_transfer(const char *tmp) {
   const int32_t NOT_FOUND = (int32_t)0x809f0008, PARAM = (int32_t)0x809f0000, BUSY = (int32_t)0x809f0003;
   char root[600]; snprintf(root, sizeof root, "%s/save", tmp);
@@ -1512,6 +1575,7 @@ int main(void) {
   test_savedata_modes();
   test_savedata_transfer(tmp);
   test_savemem_write_through(tmp);
+  test_savemem_safety(tmp);
   test_apr(tmp);
   test_apr_more(tmp);
   test_apr_hardening();

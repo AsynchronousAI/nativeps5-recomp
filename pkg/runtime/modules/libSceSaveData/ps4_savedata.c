@@ -26,6 +26,10 @@ typedef struct SaveMemorySlot {
     uint8_t *cache;
     size_t cache_size;
     bool dirty;
+    // memory.dat existed but Setup could not read it whole: the cache is not the save, so the runtime never writes it
+    // over the file on its own (write-through, terminate flush); only the title's own Sync does.
+    bool load_failed;
+    bool backed_up; // the first write-through of this Setup kept the previous memory.dat as memory.dat.bak
 } SaveMemorySlot;
 
 typedef struct SdMountSlot {
@@ -1279,11 +1283,15 @@ int32_t sceSaveDataInitialize3(const void *param) {
 // Writes the slot's cache to <slot folder>/memory.dat (temp file, fsync, rename). Caller holds g_savedata_mutex.
 // A title that never calls sceSaveDataSyncSaveDataMemory (Astro's Playroom imports only Setup/Get/Set 2) would
 // otherwise never reach the disk: the cache is flushed when it is set, and at terminate.
+// The first write-through after a Setup keeps the file it replaces as memory.dat.bak (a hard link: no copy), so a
+// session that goes wrong never costs more than that session's progress.
 static int32_t save_slot_flush(SaveMemorySlot *slot) {
     if (!slot || !slot->cache) return ORBIS_SAVE_DATA_ERROR_MEMORY_NOT_READY;
-    char file_path[1024], tmp_path[1024];
+    if (slot->load_failed) return 0; // never replace a save this runtime could not read (Setup said so)
+    char file_path[1024], tmp_path[1024], bak_path[1040];
     snprintf(file_path, sizeof(file_path), "%s/%s", slot->folder_path, FILENAME_SAVE_DATA_MEMORY);
     snprintf(tmp_path, sizeof(tmp_path), "%s/%s.tmp", slot->folder_path, FILENAME_SAVE_DATA_MEMORY);
+    snprintf(bak_path, sizeof(bak_path), "%s.bak", file_path);
     FILE *f = fopen(tmp_path, "wb");
     if (!f) {
         fprintf(stderr, "[ps4-recomp] WARN: Failed to open save file for writing: '%s' (errno=%d)\n", tmp_path, errno);
@@ -1300,7 +1308,22 @@ static int32_t save_slot_flush(SaveMemorySlot *slot) {
                 slot->cache_size);
         return ORBIS_SAVE_DATA_ERROR_INTERNAL;
     }
-    rename(tmp_path, file_path);
+    if (!slot->backed_up) {
+        struct stat st;
+        if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+            unlink(bak_path);
+            if (link(file_path, bak_path) != 0)
+                fprintf(stderr, "[ps4-recomp] WARN: save memory: no backup '%s' (errno=%d)\n", bak_path, errno);
+        }
+        slot->backed_up = true;
+    }
+    if (rename(tmp_path, file_path) != 0) {
+        const int e = errno;
+        unlink(tmp_path);
+        fprintf(stderr, "[ps4-recomp] WARN: save memory: cannot replace '%s' (errno=%d); the previous file stays\n",
+                file_path, e);
+        return ORBIS_SAVE_DATA_ERROR_INTERNAL;
+    }
     slot->dirty = false;
     fprintf(stderr, "[ps4-recomp] save memory: slot %u written, %zu bytes to '%s'\n", slot->slot_id, slot->cache_size,
             file_path);
@@ -1384,14 +1407,25 @@ int32_t sceSaveDataSetupSaveDataMemory2(GuestContext *ctx,
     }
     slot->cache_size = alloc_size;
     slot->dirty = false;
+    slot->load_failed = false;
+    slot->backed_up = false;
 
     if (existed_size > 0) {
+        size_t read_bytes = 0;
         FILE *f = fopen(file_path, "rb");
         if (f) {
-            size_t read_bytes = nps5_kfread(slot->cache, 1, existed_size, f);
+            read_bytes = nps5_kfread(slot->cache, 1, existed_size, f);
             fclose(f);
             fprintf(stderr, "[ps4-recomp] sceSaveDataSetupSaveDataMemory2: Slot %u loaded %zu bytes from '%s'\n",
                     slot_id, read_bytes, file_path);
+        }
+        if (read_bytes != existed_size) {
+            slot->load_failed = true;
+            fprintf(
+                stderr,
+                "[ps4-recomp] WARN: save memory: slot %u: '%s' could not be read whole (%zu of %zu bytes, errno=%d): "
+                "the runtime does not write over it (only the title's own Sync would)\n",
+                slot_id, file_path, read_bytes, existed_size, errno);
         }
     } else {
         // Write default param.sfo
