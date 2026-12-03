@@ -1,0 +1,12 @@
+{
+    "name": "PPSA01325",
+    "translate": {
+        "gpu": "anyps5",
+        "args": [
+            "-patches",
+            "profiles/patches/PPSA01325.json",
+            "-hle-replace",
+            "profiles/funcrepl/PPSA01325-timestep.json"
+        ]
+    }
+}
