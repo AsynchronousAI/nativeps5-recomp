@@ -40,6 +40,17 @@ typedef struct SdMountSlot {
 } SdMountSlot;
 
 static int g_savedata_initialized = 0;
+// Save memory write-through (sceSaveDataSetSaveDataMemory2 writes memory.dat at once) is for titles that never call
+// sceSaveDataSyncSaveDataMemory. It stops at the title's first Sync: a title that syncs keeps the on-disk state it
+// commits itself (no extra fsync per Set, no flush of unsynced bytes at terminate). NPS5_SAVEMEM_WRITE_THROUGH=0 never,
+// =1 always, unset = until the first Sync.
+static bool g_savemem_title_syncs = false;
+static int savemem_write_through(void) {
+    const char *e = getenv("NPS5_SAVEMEM_WRITE_THROUGH");
+    if (e && e[0] == '0') return 0;
+    if (e && e[0] == '1') return 1;
+    return !g_savemem_title_syncs;
+}
 static pthread_mutex_t g_savedata_mutex = PTHREAD_MUTEX_INITIALIZER;
 static SaveMemorySlot g_slots[MAX_SAVE_MEMORY_SLOTS];
 static SdMountSlot g_sd_mounts[SD_MAX_MOUNTS];
@@ -1298,7 +1309,7 @@ int32_t sceSaveDataTerminate(void) {
     pthread_mutex_lock(&g_savedata_mutex);
     for (int i = 0; i < MAX_SAVE_MEMORY_SLOTS; i++) {
         if (g_slots[i].active) {
-            if (g_slots[i].cache && g_slots[i].dirty) save_slot_flush(&g_slots[i]);
+            if (g_slots[i].cache && g_slots[i].dirty && savemem_write_through()) save_slot_flush(&g_slots[i]);
             if (g_slots[i].cache) {
                 free(g_slots[i].cache);
                 g_slots[i].cache = NULL;
@@ -1485,7 +1496,7 @@ int32_t sceSaveDataSetSaveDataMemory2(GuestContext *ctx, const OrbisSaveDataMemo
             sd_store_param(slot->folder_path, src_p, slot_dir, (slot->cache_size + SD_BLOCK_SIZE - 1) / SD_BLOCK_SIZE);
         }
     }
-    {   // write through: the title does not sync
+    if (savemem_write_through()) {   // write through: the title does not sync (savemem_write_through)
         SaveMemorySlot *slot = find_slot(slot_id);
         if (slot && slot->dirty) {
             int32_t frc = save_slot_flush(slot);
@@ -1513,6 +1524,7 @@ int32_t sceSaveDataSyncSaveDataMemory(GuestContext *ctx, OrbisSaveDataMemorySync
     }
 
     uint32_t slot_id = syncParam->slotId;
+    g_savemem_title_syncs = true;   // this title commits its own saves: no write-through from here on
     SaveMemorySlot *slot = find_slot(slot_id);
     if (!slot || !slot->cache) {
         pthread_mutex_unlock(&g_savedata_mutex);

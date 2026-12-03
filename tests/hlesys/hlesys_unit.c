@@ -368,6 +368,61 @@ static int transfer_mount(const char *title, const char *dir, uint64_t result) {
   return sceSaveDataTransferringMount(C, tm, (SdMountResult *)H(result));
 }
 
+// Save memory write-through (ps4_savedata.c savemem_write_through): a title that never calls
+// sceSaveDataSyncSaveDataMemory gets memory.dat written by each SetSaveDataMemory2; after the title's first Sync the
+// on-disk file only changes at the title's own Syncs (no extra fsync per Set: syncing titles unchanged).
+static int savemem_file(const char *dir, char *out, size_t n) {   // <dir>/**/user_10000077/sce_sdmemory_7/memory.dat
+  DIR *d = opendir(dir); if (!d) return 0;
+  struct dirent *e; int found = 0;
+  while (!found && (e = readdir(d)) != NULL) {
+    if (e->d_name[0] == '.') continue;
+    char p[1024]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+    struct stat st; if (stat(p, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) found = savemem_file(p, out, n);
+    else if (strcmp(e->d_name, "memory.dat") == 0 && strstr(p, "/user_10000077/sce_sdmemory_7/")) { snprintf(out, n, "%s", p); found = 1; }
+  }
+  closedir(d); return found;
+}
+static int savemem_byte(const char *path, long off) {
+  FILE *f = fopen(path, "rb"); if (!f) return -1;
+  int c = fseek(f, off, SEEK_SET) == 0 ? fgetc(f) : -1; fclose(f); return c;
+}
+static int32_t savemem_set(uint32_t slot, uint8_t value, int64_t off) {
+  uint64_t buf = galloc(16), data = galloc(sizeof(OrbisSaveDataMemoryData)), sp = galloc(sizeof(OrbisSaveDataMemorySet2));
+  memset(H(buf), value, 16);
+  OrbisSaveDataMemoryData *d = (OrbisSaveDataMemoryData *)H(data); memset(d, 0, sizeof *d);
+  d->buf = buf; d->bufSize = 16; d->offset = off;
+  OrbisSaveDataMemorySet2 *s = (OrbisSaveDataMemorySet2 *)H(sp); memset(s, 0, sizeof *s);
+  s->userId = 0x10000077; s->data = data; s->dataNum = 1; s->slotId = slot;
+  return sceSaveDataSetSaveDataMemory2(C, s);
+}
+static void test_savemem_write_through(const char *tmp) {
+  char root[600]; snprintf(root, sizeof root, "%s/save", tmp);
+  unsetenv("NPS5_SAVEMEM_WRITE_THROUGH");
+  OrbisSaveDataMemorySetup2 su; memset(&su, 0, sizeof su);
+  su.userId = 0x10000077; su.memorySize = 4096; su.slotId = 7;
+  OrbisSaveDataMemorySetupResult sr; memset(&sr, 0, sizeof sr);
+  CHECK(sceSaveDataSetupSaveDataMemory2(C, &su, &sr) == 0);
+  CHECK(savemem_set(7, 0xA1, 32) == 0);                          // no Sync yet: written at once
+  char path[1024] = {0};
+  CHECK(savemem_file(root, path, sizeof path));
+  CHECK(savemem_byte(path, 32) == 0xA1 && savemem_byte(path, 47) == 0xA1);
+  struct stat st; CHECK(stat(path, &st) == 0 && st.st_size == 4096);
+  char tmpf[1100]; snprintf(tmpf, sizeof tmpf, "%s.tmp", path); CHECK(access(tmpf, F_OK) != 0);   // renamed into place
+  OrbisSaveDataMemorySync sy; memset(&sy, 0, sizeof sy); sy.userId = 0x10000077; sy.slotId = 7;
+  CHECK(sceSaveDataSyncSaveDataMemory(C, &sy) == 0);              // the title syncs: write-through ends
+  CHECK(savemem_set(7, 0xB2, 32) == 0);
+  CHECK(savemem_byte(path, 32) == 0xA1);                          // disk keeps the last synced bytes
+  CHECK(sceSaveDataSyncSaveDataMemory(C, &sy) == 0);
+  CHECK(savemem_byte(path, 32) == 0xB2);                          // ... until the title's own Sync
+  setenv("NPS5_SAVEMEM_WRITE_THROUGH", "1", 1);                   // =1: always
+  CHECK(savemem_set(7, 0xC3, 64) == 0 && savemem_byte(path, 64) == 0xC3);
+  setenv("NPS5_SAVEMEM_WRITE_THROUGH", "0", 1);                   // =0: never
+  CHECK(savemem_set(7, 0xD4, 64) == 0 && savemem_byte(path, 64) == 0xC3);
+  CHECK(sceSaveDataSyncSaveDataMemory(C, &sy) == 0 && savemem_byte(path, 64) == 0xD4);
+  unsetenv("NPS5_SAVEMEM_WRITE_THROUGH");
+}
+
 static void test_savedata_transfer(const char *tmp) {
   const int32_t NOT_FOUND = (int32_t)0x809f0008, PARAM = (int32_t)0x809f0000, BUSY = (int32_t)0x809f0003;
   char root[600]; snprintf(root, sizeof root, "%s/save", tmp);
@@ -1425,6 +1480,7 @@ int main(void) {
   test_savedata(tmp);
   test_savedata_modes();
   test_savedata_transfer(tmp);
+  test_savemem_write_through(tmp);
   test_apr(tmp);
   test_apr_more(tmp);
   test_apr_hardening();
