@@ -22,6 +22,7 @@ type Toolkit struct {
 	AnyPS5Libs string // AnyPS5 build-arm64/core/libs/libs/unpatched (the .prx and libnps5_gpu.dylib)
 	KKICD      string // KosmicKrisp libvulkan_kosmickrisp.dylib
 	Vulkan     string // Vulkan loader
+	KytyLib    string // optional: KytyPS5's kyty_gpu.dylib (NPS5_KYTY_GPU_LIB); bundled, and the .app then runs NPS5_GPU=kyty
 }
 
 // bundleInput is everything assemble needs.
@@ -32,8 +33,11 @@ type bundleInput struct {
 	Binary  string // linked runtime + translated code
 	Image   string // guest_image.bin
 	Kit     Toolkit
-	Verbose bool
-	Home    string // NPS5_HOME (real path) when it is on a foreign drive with the image on (titleimage.go), else ""
+	// ExtraEnv are launch.env lines composed outside this package (ReadLaunchEnv); they come after the fixed
+	// lines and before the profile's own env.
+	ExtraEnv []string
+	Verbose  bool
+	Home     string // NPS5_HOME (real path) when it is on a foreign drive with the image on (titleimage.go), else ""
 }
 
 func run(name string, args ...string) (string, error) {
@@ -284,6 +288,12 @@ func assemble(in bundleInput) (string, error) {
 	if err := add(in.Kit.KKICD); err != nil {
 		return "", err
 	}
+	if in.Kit.KytyLib != "" {
+		// relocate (below) copies its dependencies (SDL3) next to it and points it at @rpath
+		if err := add(in.Kit.KytyLib); err != nil {
+			return "", err
+		}
+	}
 	// the loader keeps the name the runtime asks for (libvulkan.dylib via SDL_VULKAN_LIBRARY)
 	if err := add(in.Kit.Vulkan); err != nil {
 		return "", err
@@ -406,7 +416,9 @@ func BuildLauncher(out string) (string, error) {
 	return app, nil
 }
 
-// launchEnv is the content of Contents/Resources/launch.env (lines; read by assets/launcher.c).
+// launchEnv is the content of Contents/Resources/launch.env (lines; read by assets/launcher.c): the fixed lines
+// (NPS5_IMAGE_HOME when set), then the kyty lines when the toolkit has Kyty's library, then in.ExtraEnv, then the profile's own env sorted by name. The launcher keeps a
+// variable that is already set, so an earlier line wins over a later one.
 func launchEnv(in bundleInput, name, vk string) []string {
 	t := in.Title
 	env := []string{
@@ -432,6 +444,10 @@ func launchEnv(in bundleInput, name, vk string) []string {
 		// LaunchServices (Finder, open, NPS5 Launcher) drops NPS5_HOME: the launcher finds the home image through this
 		env = append(env, "NPS5_IMAGE_HOME="+in.Home)
 	}
+	if in.Kit.KytyLib != "" {
+		env = append(env, "NPS5_GPU=kyty", "NPS5_KYTY_GPU_LIB=${CONTENTS}/Frameworks/"+filepath.Base(in.Kit.KytyLib))
+	}
+	env = append(env, in.ExtraEnv...)
 	keys := make([]string, 0, len(in.Profile.Env))
 	for k := range in.Profile.Env {
 		keys = append(keys, k)
