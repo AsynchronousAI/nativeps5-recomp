@@ -71,6 +71,12 @@ func TestPhyssubTable0119(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the auto dt clamp shims (slots 8..39) and the probe shims are defined in the generated header nps5_physsub.c includes
+	gen, err := os.ReadFile("../runtime/modules/libSceAnyPS5/nps5_physprobe_shims.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = append(src, gen...)
 	type tab struct {
 		Funcs []struct {
 			Name, Addr, Shim, Sha256 string
@@ -264,7 +270,8 @@ func TestPhyssubTable0119Physics(t *testing.T) {
 		}
 	}
 	for k := range par {
-		if _, ok := oldPar[k]; !ok && k != "physsub.inner.pupd_list" && k != "physsub.inner.pupd_count" {
+		if _, ok := oldPar[k]; !ok && k != "physsub.inner.pupd_list" && k != "physsub.inner.pupd_count" &&
+			!regexp.MustCompile(`^physsub\.dtclamp\.(addr|hz)\.\d+$`).MatchString(k) { // 01.019-only auto dt clamp slots: TestPhyssubTable0119AutoDtclamp
 			t.Errorf("01.019 param %s has no 01.007 counterpart", k)
 		}
 	}
@@ -297,5 +304,82 @@ func TestPhyssubTable0119Physics(t *testing.T) {
 		if p.Env["NPS5_PHYS_SUBSTEP_WORLD_CLAMP"] != "1" || p.Env["NPS5_PHYS_DTCLAMP_OBJ"] != "all" {
 			t.Errorf("%s env %v: want NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1 and NPS5_PHYS_DTCLAMP_OBJ=all", id, p.Env)
 		}
+	}
+}
+
+// The 01.019 auto dt clamp slots (nps5_physsub_dtclamp_8..39): per-object updates found by the counting probe that take the frame dt in xmm0
+// and are not in the named set. Each wrap must carry its slot's params (physsub.dtclamp.addr.<k> = its own address, physsub.dtclamp.hz.<k>
+// in 5..240), the shim must exist, and no address may be wrapped twice. They stay OFF unless NPS5_PHYS_DTCLAMP_OBJ names them (a<hex addr>),
+// so the profile's "all" (named slots only) does not change behaviour.
+func TestPhyssubTable0119AutoDtclamp(t *testing.T) {
+	shims, err := os.ReadFile("../runtime/modules/libSceAnyPS5/nps5_physprobe_shims.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../../profiles/funcrepl/PPSA21567-physsub.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tab struct {
+		Funcs []struct {
+			Name, Addr, Shim, Sha256 string
+			Size                     int
+			Wrap                     bool
+		} `json:"funcs"`
+		Params []struct{ Key, Value string } `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &tab); err != nil {
+		t.Fatal(err)
+	}
+	par := map[string]string{}
+	for _, p := range tab.Params {
+		par[p.Key] = p.Value
+	}
+	seen, auto := map[string]bool{}, 0
+	re := regexp.MustCompile(`^nps5_physsub_dtclamp_(\d+)$`)
+	for _, f := range tab.Funcs {
+		if seen[f.Addr] {
+			t.Errorf("address %s wrapped twice", f.Addr)
+		}
+		seen[f.Addr] = true
+		m := re.FindStringSubmatch(f.Shim)
+		if m == nil {
+			continue
+		}
+		n, _ := strconv.Atoi(m[1])
+		if n < 8 {
+			continue
+		}
+		auto++
+		if n > 39 {
+			t.Errorf("%s: auto slot %d beyond PS_DC_SLOTS", f.Name, n)
+		}
+		k := strconv.Itoa(n - 8)
+		if par["physsub.dtclamp.addr."+k] != f.Addr {
+			t.Errorf("%s (%s): physsub.dtclamp.addr.%s = %q, want its own address", f.Name, f.Shim, k, par["physsub.dtclamp.addr."+k])
+		}
+		if hz, err := strconv.Atoi(par["physsub.dtclamp.hz."+k]); err != nil || hz < 5 || hz > 240 {
+			t.Errorf("%s: physsub.dtclamp.hz.%s = %q, want 5..240", f.Name, k, par["physsub.dtclamp.hz."+k])
+		}
+		if f.Name != "dtclamp auto a"+f.Addr[2:] {
+			t.Errorf("%s: name must be \"dtclamp auto a<hex addr>\" (the selector name the runtime gives the slot)", f.Name)
+		}
+		if !f.Wrap || len(f.Sha256) != 64 || f.Size <= 0 {
+			t.Errorf("%s: not a sha-checked wrap", f.Name)
+		}
+		if !regexp.MustCompile(`PS_DC_SHIM\(` + m[1] + `\)`).Match(shims) {
+			t.Errorf("shim %s is not defined", f.Shim)
+		}
+	}
+	for k := range par {
+		if m := regexp.MustCompile(`^physsub\.dtclamp\.addr\.(\d+)$`).FindStringSubmatch(k); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if n >= auto {
+				t.Errorf("param %s has no wrap entry (slots must be dense from 0)", k)
+			}
+		}
+	}
+	if auto == 0 {
+		t.Error("no auto dt clamp slot in the 01.019 table")
 	}
 }

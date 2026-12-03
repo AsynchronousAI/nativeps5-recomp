@@ -120,6 +120,94 @@
             "sha256": "54dd7eff93ee70e8cecddf309f251cd8d5d830ff61be4b30793a8496872a0121",
             "shim": "nps5_physsub_pupdate_step",
             "wrap": true
+        },
+        {
+            "name": "dtclamp auto a109bb60",
+            "addr": "0x109bb60",
+            "size": 6872,
+            "sha256": "cb265e58eeaabd83dfa6a80713fbded876d6ea9d58d97e8a190f0736ae2e97fd",
+            "shim": "nps5_physsub_dtclamp_8",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a4502f90",
+            "addr": "0x4502f90",
+            "size": 17487,
+            "sha256": "88ce94a1e9a9480321a1c886c382fbb220f1a53faa759fa9986e6b4613e34658",
+            "shim": "nps5_physsub_dtclamp_9",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a4502150",
+            "addr": "0x4502150",
+            "size": 3637,
+            "sha256": "cc2ffc0b28b0b96c9acfc23f41772d2ec3f81c3571beeaeba1205b0159ac71d4",
+            "shim": "nps5_physsub_dtclamp_10",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a451d4c0",
+            "addr": "0x451d4c0",
+            "size": 10833,
+            "sha256": "07f89aa1099d41dc3488c230d7a3c0893a68b2035970208bafd7ed279cd78c0f",
+            "shim": "nps5_physsub_dtclamp_11",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a454d6f0",
+            "addr": "0x454d6f0",
+            "size": 8973,
+            "sha256": "0c16229b1da43384bcfdff7bf32554a2214b38f77565dcb66216edc081f5f69f",
+            "shim": "nps5_physsub_dtclamp_12",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a454cb30",
+            "addr": "0x454cb30",
+            "size": 1993,
+            "sha256": "11e22023821b721aabdcdf64393b7b54b5a6660e225b87e0babeb3962cd4cef7",
+            "shim": "nps5_physsub_dtclamp_13",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a60af4b0",
+            "addr": "0x60af4b0",
+            "size": 6147,
+            "sha256": "6a3e8e4fb6caf646307afb203aaaf418474f0eaf607978b6930a26c429d42ff6",
+            "shim": "nps5_physsub_dtclamp_14",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a5e11330",
+            "addr": "0x5e11330",
+            "size": 4875,
+            "sha256": "e63cae812ea5a2657e5aefe1f852e5c731e8f4b41443fd4e3820c040eec96470",
+            "shim": "nps5_physsub_dtclamp_15",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a5cf9c00",
+            "addr": "0x5cf9c00",
+            "size": 2427,
+            "sha256": "029cf07a5b4b6d5e4243f8c114548c7cd51211f23e5a47577df41d5310fba8ae",
+            "shim": "nps5_physsub_dtclamp_16",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a5f97a10",
+            "addr": "0x5f97a10",
+            "size": 11957,
+            "sha256": "bbdd44d00a97b37d67f89d5313b9eb31e1cffddc3be26c81ce3d9bcf5b20b059",
+            "shim": "nps5_physsub_dtclamp_17",
+            "wrap": true
+        },
+        {
+            "name": "dtclamp auto a554b010",
+            "addr": "0x554b010",
+            "size": 12582,
+            "sha256": "35ec54da6c8ce8b460ca1cd42d8a7c0899c722aa4dc26b34851064a8918e21eb",
+            "shim": "nps5_physsub_dtclamp_18",
+            "wrap": true
         }
     ],
     "params": [
@@ -218,6 +306,94 @@
         {
             "key": "physsub.inner.pupd_count",
             "value": "0xd8"
+        },
+        {
+            "key": "physsub.dtclamp.addr.0",
+            "value": "0x109bb60"
+        },
+        {
+            "key": "physsub.dtclamp.hz.0",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.1",
+            "value": "0x4502f90"
+        },
+        {
+            "key": "physsub.dtclamp.hz.1",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.2",
+            "value": "0x4502150"
+        },
+        {
+            "key": "physsub.dtclamp.hz.2",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.3",
+            "value": "0x451d4c0"
+        },
+        {
+            "key": "physsub.dtclamp.hz.3",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.4",
+            "value": "0x454d6f0"
+        },
+        {
+            "key": "physsub.dtclamp.hz.4",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.5",
+            "value": "0x454cb30"
+        },
+        {
+            "key": "physsub.dtclamp.hz.5",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.6",
+            "value": "0x60af4b0"
+        },
+        {
+            "key": "physsub.dtclamp.hz.6",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.7",
+            "value": "0x5e11330"
+        },
+        {
+            "key": "physsub.dtclamp.hz.7",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.8",
+            "value": "0x5cf9c00"
+        },
+        {
+            "key": "physsub.dtclamp.hz.8",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.9",
+            "value": "0x5f97a10"
+        },
+        {
+            "key": "physsub.dtclamp.hz.9",
+            "value": "60"
+        },
+        {
+            "key": "physsub.dtclamp.addr.10",
+            "value": "0x554b010"
+        },
+        {
+            "key": "physsub.dtclamp.hz.10",
+            "value": "60"
         }
     ]
 }
