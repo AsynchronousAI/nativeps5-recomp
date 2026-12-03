@@ -1,0 +1,20 @@
+{
+    "name": "timestep/PPSA01325-01.905.000",
+    "funcs": [
+        {
+            "name": "Application::Run one-frame function",
+            "addr": "0x1842eb0",
+            "size": 1984,
+            "sha256": "4a68b38f7523bbc2e692e91ef726fae240b83e757d463d484adb64560e5dc9d7",
+            "shim": "nps5_timestep_frame",
+            "wrap": true
+        },
+        {
+            "name": "frame time getter (1/fps, double)",
+            "addr": "0x1b4b930",
+            "size": 17,
+            "sha256": "1ea0139d8ad650a55ccbcb7b6f4000b1156c67e8f2f8acdbb709cfc7b39b8517",
+            "shim": "nps5_timestep_getter"
+        }
+    ]
+}
