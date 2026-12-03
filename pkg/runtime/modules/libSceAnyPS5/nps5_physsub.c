@@ -1156,9 +1156,7 @@ static void dc_step(GuestContext *ctx, int slot) {
     float dt = a.xmm[0].f32[0], c = dt;
     atomic_fetch_add_explicit(&g_dc_calls[slot], 1, memory_order_relaxed);
     const int lm = atomic_load_explicit(&g_pl_mode, memory_order_relaxed); // live mode (NPS5_PHYS_LIVE_KEY=1), else env
-    const uint64_t mask = lm == NPS5_PL_ENV                    ? g_dc_mask
-                          : nps5_pl_eff(lm, 1, 1, 0, 0, 1).obj ? nps5_pl_obj_mask(g_dc_mask, PS_DC_NAMED)
-                                                               : 0;
+    const uint64_t mask = nps5_pl_dc_mask(lm, g_dc_mask, PS_DC_NAMED);
     if (mask & (1ull << slot)) {
         c = nps5_ps_clamp(dt, g_dc_hz[slot]);
         if (c != dt) {

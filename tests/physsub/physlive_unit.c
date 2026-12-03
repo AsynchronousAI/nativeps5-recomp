@@ -101,6 +101,27 @@ int main(void) {
     }
     CHECK(nps5_pl_obj_mask(0, 8) == 0xff && nps5_pl_obj_mask(0x104, 8) == 0x104 && nps5_pl_obj_mask(0, 64) == ~0ull,
           "obj mask");
+    CHECK(nps5_pl_obj_mask(0, 0) == 0 && nps5_pl_obj_mask(0, -3) == 0, "obj mask without named slots");
+    // ---- the dt clamp slot mask per live mode (dc_step): env = launch mask; clamp/split = launch mask, else the named
+    // set; clamp-noobj/off = none. Synthetic masks: 8 named slots, auto slots 8.. (e.g. 2 hair slots 0x300), slot 39 =
+    // a by-name-only slot (clothperiod)
+    {
+        const uint64_t hair = 0x300ull, byname = 1ull << 39, env = 0xffull | hair | byname;
+        CHECK(nps5_pl_dc_mask(NPS5_PL_ENV, env, 8) == env && nps5_pl_dc_mask(NPS5_PL_ENV, 0, 8) == 0, "dc env");
+        CHECK(nps5_pl_dc_mask(NPS5_PL_CLAMP, env, 8) == env && nps5_pl_dc_mask(NPS5_PL_SPLIT, env, 8) == env,
+              "dc clamp/split keep the launch selection (hair + by-name slots stay)");
+        CHECK(nps5_pl_dc_mask(NPS5_PL_CLAMP, 0, 8) == 0xff && nps5_pl_dc_mask(NPS5_PL_SPLIT, 0, 8) == 0xff,
+              "dc clamp/split without a launch selection: the named set only");
+        CHECK(!(nps5_pl_dc_mask(NPS5_PL_CLAMP, 0, 8) & (hair | byname)),
+              "dc: auto and by-name slots never via the live key alone");
+        CHECK(nps5_pl_dc_mask(NPS5_PL_CLAMP_NOOBJ, env, 8) == 0 && nps5_pl_dc_mask(NPS5_PL_OFF, env, 8) == 0,
+              "dc clamp-noobj/off: no slot");
+        CHECK(nps5_pl_dc_mask(7, env, 8) == env && nps5_pl_dc_mask(-9, env, 8) == env, "dc unknown mode = env");
+        // an explicit launch selection is never widened by a live mode
+        for (int m = NPS5_PL_ENV; m < NPS5_PL_COUNT; m++)
+            CHECK((nps5_pl_dc_mask(m, hair, 8) & ~hair) == 0, "dc mode %s adds nothing to an explicit selection",
+                  nps5_pl_name(m));
+    }
     // ---- world plan: off = the original once with the frame dt, for every dt (no-op)
     {
         const float dts[] = {0.0f, -0.01f, 0.001f, 1.0f / 60, 0.04f, 0.0401f, 0.05f, 0.1f, 0.5f, NAN, INFINITY};

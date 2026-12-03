@@ -156,7 +156,16 @@ static inline int nps5_pl_world_plan(const Nps5PlEff *e, float dt, double hz, in
 // The object dt clamp slots a live mode with obj = 1 clamps: the launch selection, or the named "all" set when the
 // launch selected none (nall = number of named slots).
 static inline uint64_t nps5_pl_obj_mask(uint64_t env_mask, int nall) {
-    return env_mask ? env_mask : (nall >= 64 ? ~0ull : (1ull << nall) - 1);
+    return env_mask ? env_mask : nall <= 0 ? 0 : (nall >= 64 ? ~0ull : (1ull << nall) - 1);
+}
+
+// The object dt clamp mask a dt clamp slot call uses under the live mode: the launch mask without a live mode (env);
+// nps5_pl_obj_mask while the live mode keeps the object clamps on (clamp, split); 0 when it turns them off (clamp-noobj,
+// off). An unknown mode value counts as env. Slots outside "all" (auto slots, clothperiod) are clamped only when the launch
+// selection names them, in every mode.
+static inline uint64_t nps5_pl_dc_mask(int live_mode, uint64_t env_mask, int nall) {
+    if (live_mode < 0 || live_mode >= NPS5_PL_COUNT) return env_mask;
+    return nps5_pl_eff(live_mode, 1, 1, 0, 0, 1).obj ? nps5_pl_obj_mask(env_mask, nall) : 0;
 }
 
 // The state file path: NPS5_PHYS_LIVE_FILE if set, else <tmpdir or /tmp>/nps5_physlive_<pid>. Returns 0 when it fits.

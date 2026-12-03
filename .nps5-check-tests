@@ -6,7 +6,7 @@ bash tools/kernelfs_unit.sh
 bash tools/diag_unit.sh
 bash tools/hlesys_unit.sh
 GOFLAGS=-mod=vendor go test ./pkg/runtime -run TestHostAccessHooks -count=1
-GOFLAGS=-mod=vendor go test ./pkg/emitter/ -run 'Patch|Shipped' -count=1
+GOFLAGS=-mod=vendor go test ./pkg/emitter/ -run 'Patch|Shipped|Physsub' -count=1
 GOFLAGS=-mod=vendor go test ./pkg/lifter/ -run 'PatchValue' -count=1
 bash tools/framerate_unit.sh
 bash tools/scene_prepare_unit.sh
@@ -18,3 +18,4 @@ bash tools/segfile_unit.sh
 bash tools/pkgref_unit.sh
 GOFLAGS=-mod=vendor go test ./pkg/pack/ -count=1
 bash tools/physlive_unit.sh
+bash tools/physsub_unit.sh
