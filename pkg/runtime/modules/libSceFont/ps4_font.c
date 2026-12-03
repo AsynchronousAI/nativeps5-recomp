@@ -70,6 +70,7 @@ typedef struct InternalWriting {
     uint64_t string_guest;
     uint64_t current_node_guest;
     uint64_t step_char_node_guest;
+    uint64_t letter_step_guest; // guest buffer of the OrbisFontWritingLetterStep that RefersRenderStepCharacter points at
     uint32_t current_index;
     float cursor_x;
     float cursor_y;
@@ -261,7 +262,9 @@ static InternalWriting *find_or_create_writing(uint64_t guest_addr) {
     }
     for (int i = 0; i < MAX_WRITINGS; i++) {
         if (!g_writings[i].in_use) {
+            uint64_t keep = g_writings[i].letter_step_guest; // a reused slot keeps its guest buffer
             memset(&g_writings[i], 0, sizeof(InternalWriting));
+            g_writings[i].letter_step_guest = keep;
             g_writings[i].in_use = 1;
             g_writings[i].guest_addr = guest_addr;
             return &g_writings[i];
@@ -1081,26 +1084,32 @@ void shim_sceFontWritingRefersRenderStep(GuestContext *ctx) {
 // 38. sceFontWritingRefersRenderStepCharacter
 void shim_sceFontWritingRefersRenderStepCharacter(GuestContext *ctx) {
     uint64_t writingGuest = ctx->rdi;
-    uint64_t letterStepGuest = ctx->rsi;
+    uint64_t ppLetterStepGuest = ctx->rsi; // const OrbisFontWritingLetterStep **: the caller wants a pointer, not a copy
     uint64_t retCharGuest = 0;
 
     pthread_mutex_lock(&g_font_mutex);
     InternalWriting *w = get_writing(writingGuest);
     if (w && RECOMP_MEM_OK(ctx)) {
         retCharGuest = w->step_char_node_guest;
-        if (letterStepGuest) {
-            OrbisFontWritingLetterStep *ls = (OrbisFontWritingLetterStep *)(ctx->mem_base + letterStepGuest);
-            memset(ls, 0, sizeof(*ls));
-            ls->x = w->current_step.x;
-            ls->y = w->current_step.y;
-            ls->advanceX = w->current_step.advanceX;
-            ls->advanceY = w->current_step.advanceY;
-            ls->Components.textsCount = 1;
-            ls->Components.textsIndex = w->current_index > 0 ? w->current_index - 1 : 0;
-            ls->Components.glyphsCount = 1;
-            ls->Components.glyphsIndex = ls->Components.textsIndex;
-            ls->Components.characterTextCount = 1;
-            ls->Components.baseTextCount = 1;
+        if (ppLetterStepGuest) {
+            if (!w->letter_step_guest) {
+                w->letter_step_guest = recomp_vm_alloc_named(ctx, 0x1000, PROT_READ | PROT_WRITE, 0, "font_letter_step");
+            }
+            if (w->letter_step_guest) {
+                OrbisFontWritingLetterStep *ls = (OrbisFontWritingLetterStep *)(ctx->mem_base + w->letter_step_guest);
+                memset(ls, 0, sizeof(*ls));
+                ls->x = w->current_step.x;
+                ls->y = w->current_step.y;
+                ls->advanceX = w->current_step.advanceX;
+                ls->advanceY = w->current_step.advanceY;
+                ls->Components.textsCount = 1;
+                ls->Components.textsIndex = w->current_index > 0 ? w->current_index - 1 : 0;
+                ls->Components.glyphsCount = 1;
+                ls->Components.glyphsIndex = ls->Components.textsIndex;
+                ls->Components.characterTextCount = 1;
+                ls->Components.baseTextCount = 1;
+            }
+            *(uint64_t *)(ctx->mem_base + ppLetterStepGuest) = w->letter_step_guest;
         }
     }
     pthread_mutex_unlock(&g_font_mutex);
@@ -1421,6 +1430,17 @@ static void font_render_glyph_common(GuestContext *ctx, int add_baseline) {
         res->ImageMetrics.height = upd_h;
     }
 
+    {   // NPS5_FONT_TRACE=1: the first glyph renders, to see where a missing label is lost
+        static int traced; static int on = -1;
+        if (on < 0) { const char *e = getenv("NPS5_FONT_TRACE"); on = e ? atoi(e) : 0; } // NPS5_FONT_TRACE=<n>: log the first n glyph renders
+        if (on > 0 && traced < on) {
+            traced++;
+            fprintf(stderr, "[ps4-font] render code=0x%x font=0x%llx face=%d surf=0x%llx buf=0x%llx wb=%u bpp=%u upd=%u,%u %ux%u adv=%.1f glyph=%.0fx%.0f scale=%.1fx%.1f\n",
+                    code, (unsigned long long)fontGuest, h && h->ft_face ? 1 : 0, (unsigned long long)surfGuest,
+                    (unsigned long long)surf_buf_guest, surf_wb, surf_bpp, upd_x, upd_y, upd_w, upd_h, adv, gw, gh,
+                    h ? h->render_scale_w : 0.0f, h ? h->render_scale_h : 0.0f);
+        }
+    }
     ctx->rax = ORBIS_FONT_OK;
     SHIM_RETURN();
 }
