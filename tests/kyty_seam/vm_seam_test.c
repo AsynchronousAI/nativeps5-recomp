@@ -31,6 +31,8 @@ int sceKernelAllocateDirectMemory(off_t, off_t, size_t, size_t, int, off_t *);
 int sceKernelReserveVirtualRange(GuestContext *, void **, size_t, int, size_t);
 int sceKernelMapDirectMemory(GuestContext *, void **, size_t, int, int, off_t, size_t);
 int sceKernelMapNamedFlexibleMemory(GuestContext *, void **, size_t, int, int, const char *);
+int sceKernelMtypeprotect(GuestContext *, const void *, size_t, int, int);
+void ps4_gnm_notify_cpu_write(uint64_t, uint64_t);
 
 static long g_checks;
 #define CHECK(c) do { g_checks++; if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
@@ -265,6 +267,18 @@ int main(void) {
   CHECK(sceKernelMprotect(&C, ga, MIB, 0x11) == 0 && kernel_prot((uint64_t)(uintptr_t)ga) == 1);
   CHECK(sceKernelMprotect(&C, ga, MIB, 3) == 0 && guest_memset((uint64_t)(uintptr_t)ga, 0x13, MIB));
   CHECK(g_declined == d0 + 1);
+  // sceKernelMtypeprotect under the seam: the library hears of the protection change, but nothing is invalidated (no
+  // byte was written; the Gnm driver's GPU-copy invalidation is not Kyty's). A real CPU-write notice still is.
+  {
+      void *mt = NULL;
+      CHECK(sceKernelMapNamedFlexibleMemory(&C, &mt, MIB, 3, 0, "mtype") == 0 && mt);
+      const uint32_t i0 = count_stub(STUB_INVALIDATE), p0 = count_stub(STUB_PROTECT);
+      CHECK(sceKernelMtypeprotect(&C, mt, MIB, 3, 1) == 0 && kernel_prot((uint64_t)(uintptr_t)mt) == 1);
+      CHECK(count_stub(STUB_INVALIDATE) == i0 && count_stub(STUB_PROTECT) > p0);
+      CHECK(sceKernelMtypeprotect(&C, mt, MIB, 0, 3) == 0 && count_stub(STUB_INVALIDATE) == i0);
+      ps4_gnm_notify_cpu_write((uint64_t)(uintptr_t)mt, 0x1000);
+      CHECK(count_stub(STUB_INVALIDATE) == i0 + 1);
+  }
   printf("VM SEAM OK %ld\n", g_checks);
   _exit(0);
 }

@@ -145,6 +145,27 @@ GuestContext *nps5_kyty_ctx(void) {
   return c ? c : recomp_get_current_ctx();
 }
 
+// Routes added after Kyty libraries without them were in use (pinned test rigs, KYTY_LIB overrides, an older
+// components.lock pin). Before the route existed the thunk called AnyPS5's function under NPS5_GPU=kyty too, so with
+// a library that lacks the NID it keeps doing that instead of stopping the process at the first call.
+//   v1.4.7: sceAgcDcbSetIndexSize, sceAgcDmaDataPatchSetDstAddressOrOffset,
+//           sceAgcDmaDataPatchSetSrcAddressOrOffsetOrImmediate, sceAgcFuseShaderHalves (Kyty NIDs 138-141)
+bool nps5_kyty_route_keeps_anyps5(const char *nid) {
+    static const char *const late[] = {"GIIW2J37e70", "IxYiarKlXxM", "cdDRpqcFGbU", "nApJjpKNBl4"};
+    for (size_t i = 0; nid && i < sizeof late / sizeof *late; i++)
+        if (strcmp(nid, late[i]) == 0) return true;
+    return false;
+}
+
+// A route the library lacks whose thunk keeps AnyPS5's function (bound at load); says so.
+static bool keep_anyps5(const Nps5KytyRoute *r) {
+    if (!nps5_kyty_route_keeps_anyps5(r->nid) || !*r->slot || *r->slot == r->raw) return false;
+    KLOGW("kyty_gpu has no entry for %s (%s, %s): the library is older than this runtime, the export stays with "
+          "AnyPS5 (update kyty_gpu to route it)",
+          r->nid, r->name, r->library);
+    return true;
+}
+
 void *nps5_kyty_entry(unsigned index) {
   void *e = index < nps5_kyty_route_count && g_entries ? g_entries[index] : NULL;
   if (!e) {
@@ -726,10 +747,12 @@ bool nps5_kyty_startup(GuestContext *ctx, void *gpu_image) {
   int rc = g_api->init(&g_host);
   if (rc != KYTY_GPU_OK) { fprintf(stderr, "[kyty-seam] FATAL: kyty_gpu init -> %d\n", rc); abort(); }
 
-  // Routes. A NID the library lacks is fatal only when the game calls it.
+  // Routes. A NID the library lacks is fatal only when the game calls it, except a route added after libraries that
+  // lack it shipped (nps5_kyty_route_keeps_anyps5): that thunk keeps calling AnyPS5's function, as it did before the
+  // route existed.
   g_entries = calloc(nps5_kyty_route_count ? nps5_kyty_route_count : 1, sizeof *g_entries);
   if (!g_entries) fatal("out of memory");
-  unsigned bound = 0;
+  unsigned bound = 0, kept = 0;
   const bool host_pointers = g_api->pointer_mode == KYTY_GPU_POINTERS_HOST;
   for (unsigned i = 0; i < nps5_kyty_route_count; i++) {
     const Nps5KytyRoute *r = &nps5_kyty_routes[i];
@@ -737,14 +760,19 @@ bool nps5_kyty_startup(GuestContext *ctx, void *gpu_image) {
     if (!entry) entry = dlsym(g_lib, r->nid);
     g_entries[i] = entry;
     if (entry) bound++;
-    else KLOG("kyty_gpu has no entry for %s (%s, %s): a call will stop the process", r->nid, r->name, r->library);
+    else if (keep_anyps5(r)) {
+        kept++;
+        continue;
+    } else
+        KLOG("kyty_gpu has no entry for %s (%s, %s): a call will stop the process", r->nid, r->name, r->library);
     // Host-pointer mode: the thunk's own marshalling is what the library wants, so it is called directly. Guest
     // mode (default), and every missing entry: through the adapter.
     *r->slot = host_pointers && entry ? entry : r->raw;
   }
-  KLOG("NPS5_GPU=kyty: %s, ABI %u.%u, %u of %u exports bound, pointers %s, bias 0x%llx, host page %u, alias views %s", g_api->build ? g_api->build : "?",
-       g_api->abi_version >> 16, g_api->abi_version & 0xffff, bound, nps5_kyty_route_count, host_pointers ? "host" : "guest", (unsigned long long)g_info.guest_bias,
-       g_info.host_page_size, g_want_alias ? "on" : "off");
+  KLOG("NPS5_GPU=kyty: %s, ABI %u.%u, %u of %u exports bound%s, pointers %s, bias 0x%llx, host page %u, alias views %s",
+       g_api->build ? g_api->build : "?", g_api->abi_version >> 16, g_api->abi_version & 0xffff, bound,
+       nps5_kyty_route_count, kept ? " (others kept on AnyPS5)" : "", host_pointers ? "host" : "guest",
+       (unsigned long long)g_info.guest_bias, g_info.host_page_size, g_want_alias ? "on" : "off");
 
   // Guest memory: the watch owner of the GPU-visible ranges is the library, through the runtime's one resolver chain
   // and one set of host access hooks. AnyPS5's registry and write watch are not installed by the caller.

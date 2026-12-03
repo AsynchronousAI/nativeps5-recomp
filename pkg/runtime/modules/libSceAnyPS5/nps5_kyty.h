@@ -26,6 +26,9 @@ extern const unsigned nps5_kyty_route_count;
 // The kyty entry of route `index` (KytyGpuApi.nid_entry / dlsym). Never returns NULL: a NID the library does not
 // implement stops the process with the NID and name (as AstroHybrid's trap slots do).
 void *nps5_kyty_entry(unsigned index);
+// True for a route added after Kyty libraries without it were in use: when the library lacks the NID, the thunk keeps
+// AnyPS5's function (what it called before the route existed) instead of stopping the process at the first call.
+bool nps5_kyty_route_keeps_anyps5(const char *nid);
 // The guest context of the calling thread (inside a routed thunk).
 GuestContext *nps5_kyty_ctx(void);
 

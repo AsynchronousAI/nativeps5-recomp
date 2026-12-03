@@ -1215,6 +1215,7 @@ int hle_sceKernelMprotect(GuestContext *ctx, const void *addr, size_t len, int p
 // ---------------------------------------------------------------------------------
 
 void ps4_gnm_notify_cpu_write(uint64_t addr, uint64_t size) __attribute__((weak));
+bool nps5_kyty_active(void) __attribute__((weak));
 
 // int sceKernelMtypeprotect(void *addr, size_t len, int mtype, int prot)
 //
@@ -1234,7 +1235,11 @@ int sceKernelMtypeprotect(GuestContext *ctx, const void *addr, size_t size, int 
 
     uint64_t start = (uint64_t)addr & ~0x3fffULL;
     uint64_t span = (((uint64_t)addr - start) + size + 0x3fffULL) & ~0x3fffULL;
-    if (ps4_gnm_notify_cpu_write) ps4_gnm_notify_cpu_write(start, span);
+    // The GPU-copy invalidation is the Gnm driver's (shadPS4 behaviour). Under NPS5_GPU=kyty the library already hears
+    // of the protection change (VM on_protect hook -> protect_memory) and no byte was written, so the range is not
+    // invalidated there (it never was before the notice reached Kyty: a whole-range invalidate would re-upload every
+    // texture and buffer in it).
+    if (ps4_gnm_notify_cpu_write && !(nps5_kyty_active && nps5_kyty_active())) ps4_gnm_notify_cpu_write(start, span);
     return 0;
 }
 

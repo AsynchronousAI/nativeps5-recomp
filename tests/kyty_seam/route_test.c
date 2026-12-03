@@ -9,6 +9,8 @@
 //   route_test kyty               switch on, guest pointers (default): routes, memory hand-off, watches, callbacks
 //   route_test kyty-host          switch on, KYTY_STUB_POINTERS=host
 //   route_test missing            a NID the library lacks stops the process when called (expects abort)
+//   route_test late               a library without the v1.4.7 routes (KYTY_STUB_MISSING=<their NIDs>): those thunks keep
+//                                 calling AnyPS5's function, the other routes reach the library
 //   route_test noentry            nid_entry is null: dlsym fallback
 // Prints "ROUTE OK <mode> <checks>".
 
@@ -145,7 +147,7 @@ static const uint64_t REGS[6] = {G0 + 0x100000, 0x22, 0x33, G0 + 0x4000, 0x55, 0
 static void test_default(void) {
   CHECK(!nps5_kyty_startup(&g_ctx, g_gpu) && !nps5_kyty_active());
   CHECK(t_nhooks == 0 && t_nresolvers == 0 && t_naccess == 0 && !nps5_kyty_watch_ready());
-  CHECK(nps5_kyty_route_count == 121);
+  CHECK(nps5_kyty_route_count == 125);
   for (unsigned i = 0; i < nps5_kyty_route_count; i++) {
     const Nps5KytyRoute *r = &nps5_kyty_routes[i];
     CHECK(*r->slot != NULL && *r->slot == anyps5_symbol(r)); // the pointer is the AnyPS5 function, bound at load
@@ -167,7 +169,7 @@ static void test_default(void) {
 static void test_all_routes_reach_kyty(bool host_pointers) {
   CHECK(nps5_kyty_active() && t_nhooks == 1 && t_nresolvers == 1 && t_naccess == 1 && nps5_kyty_watch_ready());
   CHECK(g_stub && g_stub->host && g_stub->calls[0].kind == STUB_INIT);
-  CHECK(count_stub(STUB_NID_ENTRY) == 121 && count_stub(STUB_START) == 1 && g_stub->in_main_thread == 1);
+  CHECK(count_stub(STUB_NID_ENTRY) == 125 && count_stub(STUB_START) == 1 && g_stub->in_main_thread == 1);
   const KytyGpuHostInfo *info = g_stub->host->host_info(g_stub->host->user);
   CHECK(info->struct_size == sizeof *info && info->guest_bias == g_bias && info->host_page_size == 16384 && info->tracker_page_size == 4096 &&
         (info->flags & KYTY_GPU_HOST_HOSTED_MEMORY) && (info->flags & KYTY_GPU_HOST_MAIN_QUEUE) && info->guest_hi == G0 + ARENA);
@@ -189,6 +191,54 @@ static void test_all_routes_reach_kyty(bool host_pointers) {
   CHECK(fake_direct.calls == direct0 + 1 && strcmp(fake_direct.name, "sceAgcAcbAcquireMemGetSize") == 0);
   call(shim_of("scePadInit_nid_postfix"), REGS, NULL, 0);
   CHECK(fake_gpu->calls == gpu0 + 1 && strcmp(fake_gpu->name, "scePadInit_nid_postfix") == 0);
+}
+
+// The four AGC routes added in v1.4.7 (Kyty NIDs 138-141), and a library that lacks them.
+static const char *const LATE[4] = {"sceAgcDcbSetIndexSize", "sceAgcDmaDataPatchSetDstAddressOrOffset",
+                                    "sceAgcDmaDataPatchSetSrcAddressOrOffsetOrImmediate",
+                                    "sceAgcFuseShaderHalves_nid_postfix"};
+static bool is_late(const char *name) {
+    for (int i = 0; i < 4; i++)
+        if (strcmp(name, LATE[i]) == 0) return true;
+    return false;
+}
+static void test_late_routes(void) {
+    CHECK(nps5_kyty_active() && count_stub(STUB_NID_ENTRY) == 125);
+    CHECK(nps5_kyty_route_keeps_anyps5("GIIW2J37e70") && nps5_kyty_route_keeps_anyps5("nApJjpKNBl4"));
+    CHECK(!nps5_kyty_route_keeps_anyps5("Yw0jKSqop+E") &&
+          !nps5_kyty_route_keeps_anyps5(NULL)); // an older route still stops
+    int late = 0;
+    for (unsigned i = 0; i < nps5_kyty_route_count; i++) {
+        const Nps5KytyRoute *r = &nps5_kyty_routes[i];
+        const uint32_t before = count_stub(STUB_EXPORT);
+        if (is_late(r->name)) {
+            late++;
+            CHECK(nps5_kyty_route_keeps_anyps5(r->nid));
+            CHECK(*r->slot == anyps5_symbol(r)); // still AnyPS5's function
+            FakeLast *f = dlsym(RTLD_MAIN_ONLY, r->name) ? &fake_direct : fake_gpu;
+            const uint64_t calls = f->calls;
+            call(shim_of(r->name), REGS, NULL, 0); // no abort
+            CHECK(f->calls == calls + 1 && strcmp(f->name, r->name) == 0 && count_stub(STUB_EXPORT) == before);
+        } else {
+            CHECK(!nps5_kyty_route_keeps_anyps5(r->nid));
+            CHECK(*r->slot == r->raw);
+            call(shim_of(r->name), REGS, NULL, 0);
+            CHECK(count_stub(STUB_EXPORT) == before + 1);
+        }
+    }
+    CHECK(late == 4);
+}
+
+// The runtime's CPU-write notice (ps4_gnm_notify_cpu_write: libSceFont glyph atlases, the video decoders) reaches the
+// library's invalidate_memory with the range; a zero size is not passed on.
+static void test_cpu_write_notice(void) {
+    extern void ps4_gnm_notify_cpu_write(uint64_t addr, uint64_t size);
+    const uint32_t before = count_stub(STUB_INVALIDATE);
+    ps4_gnm_notify_cpu_write(G0 + 0x4000, 0x2000);
+    const KytyStubCall *c = last_stub(STUB_INVALIDATE);
+    CHECK(count_stub(STUB_INVALIDATE) == before + 1 && c && c->a[0] == G0 + 0x4000 && c->a[1] == 0x2000);
+    ps4_gnm_notify_cpu_write(G0 + 0x4000, 0);
+    CHECK(count_stub(STUB_INVALIDATE) == before + 1);
 }
 
 static void test_marshalling(bool host_pointers) {
@@ -425,6 +475,7 @@ int main(int argc, char **argv) {
       test_marshalling(hostp);
       test_memory();
       test_callbacks();
+      test_cpu_write_notice();
     } else if (strcmp(mode, "ready") == 0 || strcmp(mode, "noready") == 0 || strcmp(mode, "ready17") == 0) {
         // ABI 1.8 guest_ready: once, on the launch thread, with the host's extract callback usable inside it. A library
         // without the field (1.7 size) or with it null is left alone.
@@ -445,6 +496,8 @@ int main(int argc, char **argv) {
         call(shim_of("sceAgcDcbDrawIndexAuto"), REGS, NULL, 0); // must abort
         fprintf(stderr, "FAIL: the missing export returned\n");
         return 1;
+    } else if (strcmp(mode, "late") == 0) {
+        test_late_routes();
     } else if (strcmp(mode, "noentry") == 0) {
         const uint64_t r16[6] = {16, 0, 0, 0, 0, 0};
         CHECK(count_stub(STUB_NID_ENTRY) == 0);

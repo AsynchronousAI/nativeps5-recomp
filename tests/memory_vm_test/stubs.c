@@ -7,4 +7,8 @@ void nps5_log_compat(int s, int l, const char *t, const char *fmt, ...) { (void)
 uint64_t ps4_hitch_now_ns(void) { return 0; }
 void ps4_hitch_add_ns(int kind, uint64_t ns) { (void)kind; (void)ns; }
 int sceKernelIsNeoMode(void) { return 0; }
-void ps4_gnm_notify_cpu_write(uint64_t a, uint64_t b) { (void)a; (void)b; }
+// Weak: a test that links the Kyty seam (nps5_kyty.c) gets the seam's own definition.
+__attribute__((weak)) void ps4_gnm_notify_cpu_write(uint64_t a, uint64_t b) {
+    (void)a;
+    (void)b;
+}

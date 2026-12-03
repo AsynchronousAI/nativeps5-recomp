@@ -231,6 +231,11 @@ func TestKytySeam(t *testing.T) {
 		!strings.Contains(out, "does not implement it") || strings.Contains(out, "FAIL") {
 		t.Fatalf("missing NID: %v\n%s", err, out)
 	}
+	// A library older than the v1.4.7 routes (no NIDs 138-141): start-up succeeds, those four keep AnyPS5's function.
+	if out, err := run("late", append(kyty, "KYTY_STUB_MISSING=GIIW2J37e70,IxYiarKlXxM,cdDRpqcFGbU,nApJjpKNBl4")...); err != nil ||
+		!strings.Contains(out, "ROUTE OK late") || !strings.Contains(out, "older than this runtime") || !strings.Contains(out, "others kept on AnyPS5") {
+		t.Fatalf("late routes: %v\n%s", err, out)
+	}
 	// An ABI 1.5 library (no hosted memory) and an unloadable library are refused at start-up, loudly.
 	if out, err := run("kyty", append(kyty, "KYTY_STUB_ABI=5")...); err == nil || !strings.Contains(out, "not an ABI 1.6 library") {
 		t.Fatalf("old ABI: %v\n%s", err, out)

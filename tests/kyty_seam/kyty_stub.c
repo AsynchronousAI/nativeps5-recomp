@@ -5,7 +5,7 @@
 //
 // Environment (read at KytyGpuGetApi):
 //   KYTY_STUB_POINTERS=host     pointer_mode = KYTY_GPU_POINTERS_HOST (default: guest)
-//   KYTY_STUB_MISSING=<nid>     nid_entry returns null for that NID
+//   KYTY_STUB_MISSING=<nid>[,<nid>...]  nid_entry returns null for these NIDs
 //   KYTY_STUB_ABI=<minor>       report ABI 1.<minor> (to test the host's version check)
 //   KYTY_STUB_NO_NID_ENTRY=1    nid_entry is null: the host falls back to dlsym(nid) (only "t7PlZ9nt5Lc" is exported)
 
@@ -89,7 +89,11 @@ uint32_t AgcCbNopGetSize(uint32_t dw) {
 static void *nid_entry(const char *nid) {
   KytyStubCall *c = record(STUB_NID_ENTRY);
   snprintf(c->nid, sizeof c->nid, "%s", nid);
-  if (g_missing && strcmp(g_missing, nid) == 0) return NULL;
+  if (g_missing) { // comma-separated NIDs
+      const size_t n = strlen(nid);
+      for (const char *p = g_missing; (p = strstr(p, nid)) != NULL; p += n)
+          if ((p == g_missing || p[-1] == ',') && (p[n] == '\0' || p[n] == ',')) return NULL;
+  }
   if (strcmp(nid, "WmAc2MEj6Io") == 0) return (void *)AgcDcbDmaData;
   if (strcmp(nid, "DYhhWbJSeRg") == 0) return (void *)VideoOutColorSettingsSetGamma;
   if (strcmp(nid, "t7PlZ9nt5Lc") == 0) return (void *)AgcCbNopGetSize;
@@ -148,7 +152,12 @@ static int api_unregister(uint64_t base, uint64_t size) {
   c->a[0] = base; c->a[1] = size;
   return KYTY_GPU_OK;
 }
-static int api_invalidate(uint64_t base, uint64_t size) { (void)base; (void)size; return KYTY_GPU_OK; }
+static int api_invalidate(uint64_t base, uint64_t size) {
+    KytyStubCall *c = record(STUB_INVALIDATE);
+    c->a[0] = base;
+    c->a[1] = size;
+    return KYTY_GPU_OK;
+}
 static int api_protect(uint64_t base, uint64_t size, uint32_t flags) {
   KytyStubCall *c = record(STUB_PROTECT);
   c->a[0] = base; c->a[1] = size; c->a[2] = flags;
