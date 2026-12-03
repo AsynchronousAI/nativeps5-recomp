@@ -321,12 +321,15 @@ func TestAstroEUProfileGeneric(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, v := range p.Env {
+		if k == "NPS5_PHYS_DTCLAMP_OBJ" && strings.HasPrefix(v, old.Env[k]+",") {
+			continue // 01.019 adds its own auto dt clamp slots after 01.007's selection (emitter TestPhyssubProfileAutoDtclampGated)
+		}
 		if strings.HasPrefix(k, "NPS5_PHYS_") && old.Env[k] != v {
 			t.Errorf("PPSA21567 env sets %s=%s, the 01.007 profile has %q", k, v, old.Env[k])
 		}
 	}
 	for k, v := range old.Env {
-		if strings.HasPrefix(k, "NPS5_PHYS_") && p.Env[k] != v {
+		if strings.HasPrefix(k, "NPS5_PHYS_") && p.Env[k] != v && !(k == "NPS5_PHYS_DTCLAMP_OBJ" && strings.HasPrefix(p.Env[k], v+",")) {
 			t.Errorf("PPSA21567 env lacks the 01.007 physsub switch %s=%s", k, v)
 		}
 	}

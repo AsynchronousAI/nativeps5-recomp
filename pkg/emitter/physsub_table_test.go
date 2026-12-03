@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -301,8 +302,9 @@ func TestPhyssubTable0119Physics(t *testing.T) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			t.Fatal(err)
 		}
-		if p.Env["NPS5_PHYS_SUBSTEP_WORLD_CLAMP"] != "1" || p.Env["NPS5_PHYS_DTCLAMP_OBJ"] != "all" {
-			t.Errorf("%s env %v: want NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1 and NPS5_PHYS_DTCLAMP_OBJ=all", id, p.Env)
+		// "all" first (the named slots); 01.019 adds its own auto slots by name (TestPhyssubProfileAutoDtclampGated)
+		if p.Env["NPS5_PHYS_SUBSTEP_WORLD_CLAMP"] != "1" || strings.Split(p.Env["NPS5_PHYS_DTCLAMP_OBJ"], ",")[0] != "all" {
+			t.Errorf("%s env %v: want NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1 and NPS5_PHYS_DTCLAMP_OBJ=all[,a<hex>...]", id, p.Env)
 		}
 	}
 }
@@ -381,5 +383,79 @@ func TestPhyssubTable0119AutoDtclamp(t *testing.T) {
 	}
 	if auto == 0 {
 		t.Error("no auto dt clamp slot in the 01.019 table")
+	}
+}
+
+// v1.4.7 hair fix (USER-confirmed 12-03, release_play_bigset019_9): the 01.019 profile selects six of the auto dt clamp slots by name
+// (skin component update pairs, the hair attachment update, the generic model sub-update). The selection is profile-gated: every name the
+// 01.019 profile adds after "all" must be an auto slot wrap of the 01.019 table (else the runtime ignores it with a warning and the fix is
+// silently lost), and no other profile may name an auto slot (the addresses are 01.019 guest addresses).
+func TestPhyssubProfileAutoDtclampGated(t *testing.T) {
+	want := []string{"a4502f90", "a4502150", "a454d6f0", "a454cb30", "a451d4c0", "a109bb60"}
+	env := func(id string) string {
+		raw, err := os.ReadFile("../../profiles/" + id + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Env map[string]string `json:"env"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.Env["NPS5_PHYS_DTCLAMP_OBJ"]
+	}
+	raw, err := os.ReadFile("../../profiles/funcrepl/PPSA21567-physsub.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tab struct {
+		Funcs []struct{ Name, Addr, Shim string } `json:"funcs"`
+	}
+	if err := json.Unmarshal(raw, &tab); err != nil {
+		t.Fatal(err)
+	}
+	auto := map[string]bool{}
+	for _, f := range tab.Funcs {
+		if strings.HasPrefix(f.Name, "dtclamp auto ") {
+			auto[strings.TrimPrefix(f.Name, "dtclamp auto ")] = true
+		}
+	}
+	items := strings.Split(env("PPSA21567"), ",")
+	if items[0] != "all" {
+		t.Fatalf("PPSA21567 NPS5_PHYS_DTCLAMP_OBJ=%q: want \"all\" first", env("PPSA21567"))
+	}
+	got := map[string]bool{}
+	for _, n := range items[1:] {
+		if !auto[n] {
+			t.Errorf("PPSA21567 selects %q, which is not an auto dt clamp slot of profiles/funcrepl/PPSA21567-physsub.json", n)
+		}
+		if got[n] {
+			t.Errorf("PPSA21567 selects %q twice", n)
+		}
+		got[n] = true
+	}
+	for _, n := range want {
+		if !got[n] {
+			t.Errorf("PPSA21567 lost the hair-fix slot %s", n)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("PPSA21567 selects %d auto slots, the USER-confirmed set has %d (a new slot needs its own playtest)", len(got), len(want))
+	}
+	ents, err := os.ReadDir("../../profiles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		id := strings.TrimSuffix(e.Name(), ".json")
+		if e.IsDir() || id == e.Name() || id == "PPSA21567" {
+			continue
+		}
+		for _, n := range strings.Split(env(id), ",") {
+			if regexp.MustCompile(`^a[0-9a-f]+$`).MatchString(n) {
+				t.Errorf("%s selects the 01.019 auto slot name %q (01.019 guest address)", id, n)
+			}
+		}
 	}
 }
