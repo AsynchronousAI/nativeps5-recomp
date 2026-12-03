@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// [timestep] Game speed independent of the frame rate, for a title that advances a fixed 1/60 s per frame (Astro's
+// Playroom, PPSA01325 01.905.000: below 60 fps it runs in slow motion).
+//
+// Two shims bound by a -hle-replace table (profiles/funcrepl/PPSA01325-timestep.json, docs/m3/function-hle.md):
+//   nps5_timestep_frame   "wrap": true on the one-frame function called by Application::Run. Before the translated
+//                         body runs, the frame's dt is measured: dt = clamp(now - last frame, MIN_US, MAX_US).
+//   nps5_timestep_getter  replaces the title's 1/fps getter (double f(void)); it returns (double) dt of the current frame.
+//
+// This is the method of the patch "Astro's Playroom - correct speed at any frame rate" by yugendren (Kestrel, GPL-2.0,
+// patches/PPSA01325.xml at a46319947550d9351f992ab237f0254596753056), also used by KakaoXI/PlayroomNative: the same
+// clamp (1/120 s .. 1/30 s, the upper bound keeps physics steps small), done here as host shims instead of a patched
+// code cave, so the guest image is not changed.
+//
+//   NPS5_TIMESTEP=0          off: the getter returns 1/60 s again and the frame runs unchanged
+//   NPS5_TIMESTEP_MIN_US     lower clamp, default 8333  (1/120 s)
+//   NPS5_TIMESTEP_MAX_US     upper clamp, default 33333 (1/30 s)
+#include "nps5_funcrepl.h"
+#include "nps5_thunk.h"
+#include "recomp_runtime.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+static int g_ts_on = 1;
+static uint64_t g_ts_min_us = 8333, g_ts_max_us = 33333;
+static pthread_once_t g_ts_once = PTHREAD_ONCE_INIT;
+static _Atomic uint32_t g_ts_dt_bits = 0x3c888889u; // 1/60 s as a float
+static _Atomic uint64_t g_ts_last_us;
+static _Atomic uint64_t g_ts_frames;
+static _Atomic(void *) g_ts_body;
+static uint64_t g_ts_guest;
+
+static void ts_init(void) {
+    const char *e = getenv("NPS5_TIMESTEP");
+    if (e && *e == '0') g_ts_on = 0;
+    if ((e = getenv("NPS5_TIMESTEP_MIN_US")) && atoll(e) > 0) g_ts_min_us = (uint64_t)atoll(e);
+    if ((e = getenv("NPS5_TIMESTEP_MAX_US")) && atoll(e) > 0) g_ts_max_us = (uint64_t)atoll(e);
+    if (g_ts_max_us < g_ts_min_us) g_ts_max_us = g_ts_min_us;
+    fprintf(stderr, "[timestep] %s, dt clamp %llu..%llu us\n", g_ts_on ? "on" : "off", (unsigned long long)g_ts_min_us,
+            (unsigned long long)g_ts_max_us);
+}
+
+static uint64_t ts_now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
+}
+
+static float ts_dt(void) {
+    const uint32_t b = atomic_load_explicit(&g_ts_dt_bits, memory_order_relaxed);
+    float f;
+    __builtin_memcpy(&f, &b, 4);
+    return f;
+}
+
+void nps5_timestep_frame(GuestContext *ctx) {
+    pthread_once(&g_ts_once, ts_init);
+    void *body = atomic_load_explicit(&g_ts_body, memory_order_acquire);
+    if (!body) {
+        uint64_t g = 0;
+        body = nps5_repl_wrap_body("nps5_timestep_frame", &g);
+        if (!body) {
+            fprintf(stderr, "[timestep] FATAL: nps5_timestep_frame is bound but the translation kept no guest body for it (the table entry needs \"wrap\": true)\n");
+            abort();
+        }
+        g_ts_guest = g;
+        atomic_store_explicit(&g_ts_body, body, memory_order_release);
+    }
+    if (g_ts_on) {
+        const uint64_t now = ts_now_us();
+        const uint64_t last = atomic_exchange_explicit(&g_ts_last_us, now, memory_order_relaxed);
+        float dt = 1.0f / 60.0f;
+        if (last) {
+            uint64_t us = now - last;
+            if (us < g_ts_min_us) us = g_ts_min_us;
+            if (us > g_ts_max_us) us = g_ts_max_us;
+            dt = (float)((double)us * 1e-6);
+        }
+        uint32_t b;
+        __builtin_memcpy(&b, &dt, 4);
+        atomic_store_explicit(&g_ts_dt_bits, b, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_ts_frames, 1, memory_order_relaxed);
+    }
+    // Run the translated frame with the arguments it was called with. At shim entry rsp points at the caller's return
+    // address; the callee gets its own null return slot below it, aligned as after a CALL (as nps5_libc_call_guest does).
+    const uint64_t rsp0 = ctx->rsp;
+    const uint64_t sp = ((rsp0 - 128) & ~15ULL) - 8;
+    *(uint64_t *)NPS5_G2H(ctx, sp) = 0;
+    ctx->rsp = sp;
+    ctx->rip = g_ts_guest;
+    recomp_call_entry(ctx, (recomp_fn_t)body);
+    ctx->rsp = rsp0;
+    SHIM_RETURN();
+}
+
+void nps5_timestep_getter(GuestContext *ctx) {
+    pthread_once(&g_ts_once, ts_init);
+    ctx->xmm[0].f64[0] = g_ts_on ? (double)ts_dt() : 1.0 / 60.0;
+    SHIM_RETURN();
+}
