@@ -16,6 +16,7 @@ extern "C" {
 
 // System service parameter IDs
 #define ORBIS_SYSTEM_SERVICE_PARAM_ID_LANG 1
+#define ORBIS_SYSTEM_SERVICE_PARAM_ID_LANG_PS5 400 // seen in Astro's Playroom (PS5): the call that picks the text language
 #define ORBIS_SYSTEM_SERVICE_PARAM_ID_DATE_FORMAT 2
 #define ORBIS_SYSTEM_SERVICE_PARAM_ID_TIME_FORMAT 3
 #define ORBIS_SYSTEM_SERVICE_PARAM_ID_TIME_ZONE 4
