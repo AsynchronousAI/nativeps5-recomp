@@ -1,0 +1,158 @@
+{
+  "title_id": "PPSA01325",
+  "name": "ASTRO's PLAYROOM",
+  "builds": [
+    {
+      "version": "01.905",
+      "patches": [
+        {
+          "key": "render_scale",
+          "title": "Render scale",
+          "description": "Scene render size. Native 4K is the game's own; 1440p, 1080p and 720p draw the scene smaller (faster). The picture is shown at the size it is drawn; scaling it up to 4K is separate (Upscaling menu) and not working yet.",
+          "default_option": "native",
+          "env": "NPS5_PLAYROOM_RENDER",
+          "options": [
+            {
+              "name": "native",
+              "label": "Native 4K (3840x2160)"
+            },
+            {
+              "name": "p1440",
+              "label": "1440p (2560x1440)"
+            },
+            {
+              "name": "p1080",
+              "label": "1080p (1920x1080)"
+            },
+            {
+              "name": "p720",
+              "label": "720p (1280x720)"
+            }
+          ],
+          "sites": [
+            {
+              "addr": "0x1d59e8d",
+              "bytes": "bb70080000",
+              "op": "value",
+              "func": "0x1d51e00",
+              "func_size": 35376,
+              "func_sha256": "892f77561472faa7aba3c64271742046855b5b7e391309a61d71a1a55cca6d88",
+              "values": [
+                "2160",
+                "1440",
+                "1080",
+                "720"
+              ],
+              "note": "movl\t$2160, %ebx -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1d59e92",
+              "bytes": "41bc000f0000",
+              "op": "value",
+              "func": "0x1d51e00",
+              "func_size": 35376,
+              "func_sha256": "892f77561472faa7aba3c64271742046855b5b7e391309a61d71a1a55cca6d88",
+              "values": [
+                "3840",
+                "2560",
+                "1920",
+                "1280"
+              ],
+              "note": "movl\t$3840, %r12d -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1c2bec4",
+              "bytes": "41bc70080000",
+              "op": "value",
+              "func": "0x1c2ba90",
+              "func_size": 1776,
+              "func_sha256": "f1275551101f9fac35fb87b83b30c790d04377a01125c1eebb0b8bb694dd5bbc",
+              "values": [
+                "2160",
+                "1440",
+                "1080",
+                "720"
+              ],
+              "note": "movl\t$2160, %r12d -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1c2beca",
+              "bytes": "41be000f0000",
+              "op": "value",
+              "func": "0x1c2ba90",
+              "func_size": 1776,
+              "func_sha256": "f1275551101f9fac35fb87b83b30c790d04377a01125c1eebb0b8bb694dd5bbc",
+              "values": [
+                "3840",
+                "2560",
+                "1920",
+                "1280"
+              ],
+              "note": "movl\t$3840, %r14d -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1c2bff5",
+              "bytes": "b970080000",
+              "op": "value",
+              "func": "0x1c2ba90",
+              "func_size": 1776,
+              "func_sha256": "f1275551101f9fac35fb87b83b30c790d04377a01125c1eebb0b8bb694dd5bbc",
+              "values": [
+                "2160",
+                "1440",
+                "1080",
+                "720"
+              ],
+              "note": "movl\t$2160, %ecx -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1c2bfe6",
+              "bytes": "ba000f0000",
+              "op": "value",
+              "func": "0x1c2ba90",
+              "func_size": 1776,
+              "func_sha256": "f1275551101f9fac35fb87b83b30c790d04377a01125c1eebb0b8bb694dd5bbc",
+              "values": [
+                "3840",
+                "2560",
+                "1920",
+                "1280"
+              ],
+              "note": "movl\t$3840, %edx -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1c2e5f7",
+              "bytes": "41be70080000",
+              "op": "value",
+              "func": "0x1c2db30",
+              "func_size": 11520,
+              "func_sha256": "6b587cb945ae22b65d5c39db2ad85a5d3fe695c9e93bfc05ad5831df3e243505",
+              "values": [
+                "2160",
+                "1440",
+                "1080",
+                "720"
+              ],
+              "note": "movl\t$2160, %r14d -> per option 4K/1440p/1080p/720p"
+            },
+            {
+              "addr": "0x1c2e5fd",
+              "bytes": "bb000f0000",
+              "op": "value",
+              "func": "0x1c2db30",
+              "func_size": 11520,
+              "func_sha256": "6b587cb945ae22b65d5c39db2ad85a5d3fe695c9e93bfc05ad5831df3e243505",
+              "values": [
+                "3840",
+                "2560",
+                "1920",
+                "1280"
+              ],
+              "note": "movl\t$3840, %ebx -> per option 4K/1440p/1080p/720p"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
