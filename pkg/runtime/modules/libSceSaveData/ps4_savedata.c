@@ -1265,10 +1265,40 @@ int32_t sceSaveDataInitialize3(const void *param) {
     return 0;
 }
 
+// Writes the slot's cache to <slot folder>/memory.dat (temp file, fsync, rename). Caller holds g_savedata_mutex.
+// A title that never calls sceSaveDataSyncSaveDataMemory (Astro's Playroom imports only Setup/Get/Set 2) would
+// otherwise never reach the disk: the cache is flushed when it is set, and at terminate.
+static int32_t save_slot_flush(SaveMemorySlot *slot) {
+    if (!slot || !slot->cache) return ORBIS_SAVE_DATA_ERROR_MEMORY_NOT_READY;
+    char file_path[1024], tmp_path[1024];
+    snprintf(file_path, sizeof(file_path), "%s/%s", slot->folder_path, FILENAME_SAVE_DATA_MEMORY);
+    snprintf(tmp_path, sizeof(tmp_path), "%s/%s.tmp", slot->folder_path, FILENAME_SAVE_DATA_MEMORY);
+    FILE *f = fopen(tmp_path, "wb");
+    if (!f) {
+        fprintf(stderr, "[ps4-recomp] WARN: Failed to open save file for writing: '%s' (errno=%d)\n", tmp_path, errno);
+        return ORBIS_SAVE_DATA_ERROR_INTERNAL;
+    }
+    size_t written = nps5_kfwrite(slot->cache, 1, slot->cache_size, f);
+    fflush(f);
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    fclose(f);
+    if (written != slot->cache_size) {
+        unlink(tmp_path);
+        fprintf(stderr, "[ps4-recomp] WARN: Failed to write complete save data (%zu / %zu bytes)\n", written, slot->cache_size);
+        return ORBIS_SAVE_DATA_ERROR_INTERNAL;
+    }
+    rename(tmp_path, file_path);
+    slot->dirty = false;
+    fprintf(stderr, "[ps4-recomp] save memory: slot %u written, %zu bytes to '%s'\n", slot->slot_id, slot->cache_size, file_path);
+    return 0;
+}
+
 int32_t sceSaveDataTerminate(void) {
     pthread_mutex_lock(&g_savedata_mutex);
     for (int i = 0; i < MAX_SAVE_MEMORY_SLOTS; i++) {
         if (g_slots[i].active) {
+            if (g_slots[i].cache && g_slots[i].dirty) save_slot_flush(&g_slots[i]);
             if (g_slots[i].cache) {
                 free(g_slots[i].cache);
                 g_slots[i].cache = NULL;
@@ -1453,6 +1483,16 @@ int32_t sceSaveDataSetSaveDataMemory2(GuestContext *ctx, const OrbisSaveDataMemo
             if (slot_id == 0) snprintf(slot_dir, sizeof(slot_dir), "%s", STANDARD_DIRNAME_SAVE_DATA_MEMORY);
             else snprintf(slot_dir, sizeof(slot_dir), "%s_%u", STANDARD_DIRNAME_SAVE_DATA_MEMORY, slot_id);
             sd_store_param(slot->folder_path, src_p, slot_dir, (slot->cache_size + SD_BLOCK_SIZE - 1) / SD_BLOCK_SIZE);
+        }
+    }
+    {   // write through: the title does not sync
+        SaveMemorySlot *slot = find_slot(slot_id);
+        if (slot && slot->dirty) {
+            int32_t frc = save_slot_flush(slot);
+            if (frc != 0) {
+                pthread_mutex_unlock(&g_savedata_mutex);
+                return frc;
+            }
         }
     }
 
