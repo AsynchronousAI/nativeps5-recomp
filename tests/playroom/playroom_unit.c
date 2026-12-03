@@ -45,9 +45,11 @@ static void frame(void) {
     const uint64_t rsp0 = (uint64_t)(uintptr_t)(g_stack + sizeof g_stack - 64);
     C.rsp = rsp0;
     nps5_timestep_frame(&C);
-    CHECK(C.rsp == rsp0 + 8, "rsp after the shim: %llx want %llx", (unsigned long long)C.rsp, (unsigned long long)(rsp0 + 8));
+    CHECK(C.rsp == rsp0 + 8, "rsp after the shim: %llx want %llx", (unsigned long long)C.rsp,
+          (unsigned long long)(rsp0 + 8));
     CHECK(g_body_rip == 0x1842eb0, "body rip %llx", (unsigned long long)g_body_rip);
-    CHECK(g_body_rsp < rsp0 - 128 && (g_body_rsp + 8) % 16 == 0, "body rsp %llx: below the red zone, aligned as after a CALL", (unsigned long long)g_body_rsp);
+    CHECK(g_body_rsp < rsp0 - 128 && (g_body_rsp + 8) % 16 == 0,
+          "body rsp %llx: below the red zone, aligned as after a CALL", (unsigned long long)g_body_rsp);
     CHECK(g_body_ret == 0, "null return slot");
 }
 static double getter(void) {
@@ -72,7 +74,9 @@ int main(void) {
     if (pid == 0) {
         setenv("NPS5_TIMESTEP", "0", 1);
         int bad = 0;
-        frame(); sleep_ms(40); frame();
+        frame();
+        sleep_ms(40);
+        frame();
         if (fabs(getter() - 1.0 / 60.0) > 1e-9 || g_body_calls != 2 || fails) bad = 1;
         _exit(bad);
     }

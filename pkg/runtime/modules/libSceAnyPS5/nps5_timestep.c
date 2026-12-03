@@ -65,7 +65,8 @@ void nps5_timestep_frame(GuestContext *ctx) {
         uint64_t g = 0;
         body = nps5_repl_wrap_body("nps5_timestep_frame", &g);
         if (!body) {
-            fprintf(stderr, "[timestep] FATAL: nps5_timestep_frame is bound but the translation kept no guest body for it (the table entry needs \"wrap\": true)\n");
+            fprintf(stderr, "[timestep] FATAL: nps5_timestep_frame is bound but the translation kept no guest body for "
+                            "it (the table entry needs \"wrap\": true)\n");
             abort();
         }
         g_ts_guest = g;

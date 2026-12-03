@@ -458,7 +458,7 @@ static int api_fault(uint64_t guest_page, int is_write) { return g_api->handle_f
 // after the store, as they did under AnyPS5. The page watch cannot see a store the host makes itself with the
 // guest still holding the page, so Kyty is told the range changed. A no-op when Kyty is not the back end.
 void ps4_gnm_notify_cpu_write(uint64_t addr, uint64_t size) {
-  if (g_api && g_api->invalidate_memory && size) g_api->invalidate_memory(addr, size);
+    if (g_api && g_api->invalidate_memory && size) g_api->invalidate_memory(addr, size);
 }
 // Who faults: a guest thread (it has a guest context) or a thread of the library / the host (the library's own command
 // processor and workers touching guest memory through the guest's view trap on the library's own watches).

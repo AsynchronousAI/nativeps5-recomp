@@ -70,7 +70,8 @@ typedef struct InternalWriting {
     uint64_t string_guest;
     uint64_t current_node_guest;
     uint64_t step_char_node_guest;
-    uint64_t letter_step_guest; // guest buffer of the OrbisFontWritingLetterStep that RefersRenderStepCharacter points at
+    uint64_t
+        letter_step_guest; // guest buffer of the OrbisFontWritingLetterStep that RefersRenderStepCharacter points at
     uint32_t current_index;
     float cursor_x;
     float cursor_y;
@@ -1084,7 +1085,8 @@ void shim_sceFontWritingRefersRenderStep(GuestContext *ctx) {
 // 38. sceFontWritingRefersRenderStepCharacter
 void shim_sceFontWritingRefersRenderStepCharacter(GuestContext *ctx) {
     uint64_t writingGuest = ctx->rdi;
-    uint64_t ppLetterStepGuest = ctx->rsi; // const OrbisFontWritingLetterStep **: the caller wants a pointer, not a copy
+    uint64_t ppLetterStepGuest =
+        ctx->rsi; // const OrbisFontWritingLetterStep **: the caller wants a pointer, not a copy
     uint64_t retCharGuest = 0;
 
     pthread_mutex_lock(&g_font_mutex);
@@ -1093,7 +1095,8 @@ void shim_sceFontWritingRefersRenderStepCharacter(GuestContext *ctx) {
         retCharGuest = w->step_char_node_guest;
         if (ppLetterStepGuest) {
             if (!w->letter_step_guest) {
-                w->letter_step_guest = recomp_vm_alloc_named(ctx, 0x1000, PROT_READ | PROT_WRITE, 0, "font_letter_step");
+                w->letter_step_guest =
+                    recomp_vm_alloc_named(ctx, 0x1000, PROT_READ | PROT_WRITE, 0, "font_letter_step");
             }
             if (w->letter_step_guest) {
                 OrbisFontWritingLetterStep *ls = (OrbisFontWritingLetterStep *)(ctx->mem_base + w->letter_step_guest);
@@ -1430,12 +1433,18 @@ static void font_render_glyph_common(GuestContext *ctx, int add_baseline) {
         res->ImageMetrics.height = upd_h;
     }
 
-    {   // NPS5_FONT_TRACE=1: the first glyph renders, to see where a missing label is lost
-        static int traced; static int on = -1;
-        if (on < 0) { const char *e = getenv("NPS5_FONT_TRACE"); on = e ? atoi(e) : 0; } // NPS5_FONT_TRACE=<n>: log the first n glyph renders
+    { // NPS5_FONT_TRACE=1: the first glyph renders, to see where a missing label is lost
+        static int traced;
+        static int on = -1;
+        if (on < 0) {
+            const char *e = getenv("NPS5_FONT_TRACE");
+            on = e ? atoi(e) : 0;
+        } // NPS5_FONT_TRACE=<n>: log the first n glyph renders
         if (on > 0 && traced < on) {
             traced++;
-            fprintf(stderr, "[ps4-font] render code=0x%x font=0x%llx face=%d surf=0x%llx buf=0x%llx wb=%u bpp=%u upd=%u,%u %ux%u adv=%.1f glyph=%.0fx%.0f scale=%.1fx%.1f\n",
+            fprintf(stderr,
+                    "[ps4-font] render code=0x%x font=0x%llx face=%d surf=0x%llx buf=0x%llx wb=%u bpp=%u upd=%u,%u "
+                    "%ux%u adv=%.1f glyph=%.0fx%.0f scale=%.1fx%.1f\n",
                     code, (unsigned long long)fontGuest, h && h->ft_face ? 1 : 0, (unsigned long long)surfGuest,
                     (unsigned long long)surf_buf_guest, surf_wb, surf_bpp, upd_x, upd_y, upd_w, upd_h, adv, gw, gh,
                     h ? h->render_scale_w : 0.0f, h ? h->render_scale_h : 0.0f);

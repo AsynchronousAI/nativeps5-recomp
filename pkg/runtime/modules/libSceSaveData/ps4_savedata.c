@@ -1296,12 +1296,14 @@ static int32_t save_slot_flush(SaveMemorySlot *slot) {
     fclose(f);
     if (written != slot->cache_size) {
         unlink(tmp_path);
-        fprintf(stderr, "[ps4-recomp] WARN: Failed to write complete save data (%zu / %zu bytes)\n", written, slot->cache_size);
+        fprintf(stderr, "[ps4-recomp] WARN: Failed to write complete save data (%zu / %zu bytes)\n", written,
+                slot->cache_size);
         return ORBIS_SAVE_DATA_ERROR_INTERNAL;
     }
     rename(tmp_path, file_path);
     slot->dirty = false;
-    fprintf(stderr, "[ps4-recomp] save memory: slot %u written, %zu bytes to '%s'\n", slot->slot_id, slot->cache_size, file_path);
+    fprintf(stderr, "[ps4-recomp] save memory: slot %u written, %zu bytes to '%s'\n", slot->slot_id, slot->cache_size,
+            file_path);
     return 0;
 }
 
@@ -1496,7 +1498,7 @@ int32_t sceSaveDataSetSaveDataMemory2(GuestContext *ctx, const OrbisSaveDataMemo
             sd_store_param(slot->folder_path, src_p, slot_dir, (slot->cache_size + SD_BLOCK_SIZE - 1) / SD_BLOCK_SIZE);
         }
     }
-    if (savemem_write_through()) {   // write through: the title does not sync (savemem_write_through)
+    if (savemem_write_through()) { // write through: the title does not sync (savemem_write_through)
         SaveMemorySlot *slot = find_slot(slot_id);
         if (slot && slot->dirty) {
             int32_t frc = save_slot_flush(slot);
@@ -1524,7 +1526,7 @@ int32_t sceSaveDataSyncSaveDataMemory(GuestContext *ctx, OrbisSaveDataMemorySync
     }
 
     uint32_t slot_id = syncParam->slotId;
-    g_savemem_title_syncs = true;   // this title commits its own saves: no write-through from here on
+    g_savemem_title_syncs = true; // this title commits its own saves: no write-through from here on
     SaveMemorySlot *slot = find_slot(slot_id);
     if (!slot || !slot->cache) {
         pthread_mutex_unlock(&g_savedata_mutex);

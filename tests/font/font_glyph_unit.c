@@ -253,25 +253,33 @@ int main(void) {
       if (w) {
           w->step_char_node_guest = 0xabc0;
           w->current_index = 3;
-          w->current_step.x = 10.0f; w->current_step.y = 20.0f; w->current_step.advanceX = 7.5f;
+          w->current_step.x = 10.0f;
+          w->current_step.y = 20.0f;
+          w->current_step.advanceX = 7.5f;
           uint64_t pp = galloc(8);
           *(uint64_t *)H(pp) = 0;
-          C.rdi = wg; C.rsi = pp; C.rsp = 0x8000;
+          C.rdi = wg;
+          C.rsi = pp;
+          C.rsp = 0x8000;
           shim_sceFontWritingRefersRenderStepCharacter(&C);
           uint64_t ls_g = *(uint64_t *)H(pp);
-          CHECK(C.rax == 0xabc0);                                  // the character node, as before
-          CHECK(ls_g != 0 && ls_g != pp);                          // a pointer was stored, not a struct copied over it
+          CHECK(C.rax == 0xabc0); // the character node, as before
+          CHECK(ls_g != 0 && ls_g != pp); // a pointer was stored, not a struct copied over it
           const OrbisFontWritingLetterStep *ls = (const OrbisFontWritingLetterStep *)H(ls_g);
           CHECK(ls->x == 10.0f && ls->y == 20.0f && ls->advanceX == 7.5f);
           CHECK(ls->Components.textsIndex == 2 && ls->Components.glyphsIndex == 2 && ls->Components.textsCount == 1);
           *(uint64_t *)H(pp) = 0;
-          C.rdi = wg; C.rsi = pp; C.rsp = 0x8000;
+          C.rdi = wg;
+          C.rsi = pp;
+          C.rsp = 0x8000;
           shim_sceFontWritingRefersRenderStepCharacter(&C);
-          CHECK(*(uint64_t *)H(pp) == ls_g);                      // same buffer on the next call
-          w->in_use = 0;                                           // slot freed, then reused by another writing
+          CHECK(*(uint64_t *)H(pp) == ls_g); // same buffer on the next call
+          w->in_use = 0; // slot freed, then reused by another writing
           InternalWriting *w2 = find_or_create_writing(0x7100);
-          CHECK(w2 == w && w2->letter_step_guest == ls_g);         // keeps its buffer (no new guest allocation)
-          C.rdi = 0x7100; C.rsi = 0; C.rsp = 0x8000;                // a null out-pointer is ignored
+          CHECK(w2 == w && w2->letter_step_guest == ls_g); // keeps its buffer (no new guest allocation)
+          C.rdi = 0x7100;
+          C.rsi = 0;
+          C.rsp = 0x8000; // a null out-pointer is ignored
           shim_sceFontWritingRefersRenderStepCharacter(&C);
           w2->in_use = 0;
           checks += 9;
